@@ -2,7 +2,10 @@ import {
   PROVIDER_ID_TO_ALIAS,
   PROVIDER_MODELS,
 } from "@omniroute/open-sse/config/providerModels.ts";
-import { splitGpt62ReasoningSelector } from "@omniroute/open-sse/config/gpt62Models.ts";
+import {
+  splitGpt62ReasoningSelector,
+  splitCodexGptReasoningSelector,
+} from "@omniroute/open-sse/config/gpt62Models.ts";
 import {
   hasKnownProviderModel,
   parseModel,
@@ -258,7 +261,10 @@ function getRegistryModel(providerIdOrAlias: string | null, modelId: string | nu
     (model) => model?.id === normalizedModelId || model?.aliases?.includes(normalizedModelId)
   );
   if (exact) return exact;
-  const selector = splitGpt62ReasoningSelector(normalizedModelId);
+  const selector =
+    providerAlias === "cx"
+      ? splitCodexGptReasoningSelector(normalizedModelId)
+      : splitGpt62ReasoningSelector(normalizedModelId);
   return selector ? (models.find((model) => model.id === selector.baseModel) ?? null) : null;
 }
 

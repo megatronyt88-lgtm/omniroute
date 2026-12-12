@@ -1,3 +1,4 @@
+import { collectAstraInventory } from "./astraInventory.ts";
 import { splitCodexReasoningSuffix } from "@omniroute/open-sse/executors/codex/reasoningSuffix.ts";
 import { resolveAntigravityModelId } from "@omniroute/open-sse/config/antigravityModelAliases.ts";
 import { isRegisteredImageModel } from "@omniroute/open-sse/config/imageRegistry";
@@ -133,6 +134,16 @@ async function collectProviderInventory(
     return;
   }
   if (providerId === "codex") {
+    if (
+      collectAstraInventory(
+        requestedModel,
+        connections,
+        byConnection,
+        acc.codexPoolIds,
+        acc.advertised
+      )
+    )
+      return;
     if (!isAdvertisedByAnyCodexAccount(byConnection, requestedModel, acc.codexPoolIds)) return;
     for (const connection of connections) {
       if (connection.provider === providerId) acc.advertised.set(connection.id, new Set());

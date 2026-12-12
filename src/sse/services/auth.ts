@@ -1,3 +1,4 @@
+import { selectedAstraCatalog } from "./astraInventory.ts";
 import {
   MODEL_UNAVAILABLE_SELECTION,
   type CredentialSelectionOptions,
@@ -942,6 +943,10 @@ async function materializeConnection(
   } = {}
 ) {
   const providerSpecificData = await hydrateConnectionProviderSpecificData(connection);
+  const astra =
+    connection.provider === "codex" && extra.requestedModel?.includes("gpt-6.3-astra")
+      ? await selectedAstraCatalog(connection, extra.requestedModel)
+      : {};
   const apiKeyHealth = providerSpecificData.apiKeyHealth as Record<string, KeyHealth> | undefined;
   if (apiKeyHealth) syncHealthFromDB(connection.id, apiKeyHealth);
   const releaseOAuthSession =
@@ -976,6 +981,7 @@ async function materializeConnection(
     quotaWindowThresholds: connection.quotaWindowThresholds ?? null,
     ...(releaseOAuthSession ? { releaseOAuthSession } : {}),
     ...buildAntigravityRoutingFields(extra.routingLease, connection.id, extra.requestedModel),
+    ...astra,
     ...extra,
   };
 }
@@ -2387,6 +2393,7 @@ export async function getProviderCredentials(
         });
       if (options.deferLeaseClaim) {
         return materializeConnection(connection, options, {
+          requestedModel,
           commitSelectionSideEffects,
           selectNextLeaseCandidate,
           selectedByApiKeyPreference,

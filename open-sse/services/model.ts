@@ -1,6 +1,10 @@
 import { hasUnsafeModelIdSyntax } from "../utils/modelIdSafety.ts";
 import { PROVIDER_ID_TO_ALIAS, PROVIDER_MODELS } from "../config/providerModels.ts";
-import { GPT_6_2_MODEL_IDS, splitGpt62ReasoningSelector } from "../config/gpt62Models.ts";
+import {
+  GPT_6_2_MODEL_IDS,
+  GPT_6_3_ASTRA,
+  splitCodexGptReasoningSelector,
+} from "../config/gpt62Models.ts";
 import { ALIAS_TO_PROVIDER_ID, resolveProviderAlias } from "./providerAlias.ts";
 import { resolveWildcardAlias } from "./wildcardRouter.ts";
 import { getRegisteredProviderEffortBaseModelId } from "../utils/registeredEffortVariants.ts";
@@ -99,6 +103,7 @@ export function isKnownCatalogModelId(modelId: string | null | undefined): boole
 export const CODEX_NATIVE_UNPREFIXED_MODELS = new Set([
   "codex-auto-review",
   ...GPT_6_2_MODEL_IDS,
+  GPT_6_3_ASTRA,
   "gpt-6-astra",
   "gpt-6-astra-ultra",
   "gpt-6-astra-max",
@@ -670,7 +675,7 @@ function parseAliasTarget(target: string): ResolvedModelTarget | null {
 }
 
 async function resolveModelByProviderInference(modelId: string, extendedContext: boolean) {
-  const inferenceModelId = splitGpt62ReasoningSelector(modelId)?.baseModel ?? modelId;
+  const inferenceModelId = splitCodexGptReasoningSelector(modelId)?.baseModel ?? modelId;
   const [activeProviders, activeSyncedProviders, preferClaudeCodeForUnprefixedClaudeModels] =
     await Promise.all([
       getActiveProviderSet(),

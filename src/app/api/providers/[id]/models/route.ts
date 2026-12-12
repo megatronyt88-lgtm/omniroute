@@ -1,3 +1,5 @@
+import { GPT_6_3_ASTRA } from "@omniroute/open-sse/config/gpt62Models.ts";
+import { isSyncedAtFresh } from "@/lib/db/models/syncedCatalogFreshness";
 import { NextResponse } from "next/server";
 import { isQwenworkProvider } from "@omniroute/open-sse/services/qwenwork.ts";
 import { getQwenworkCatalog } from "@omniroute/open-sse/services/qwenworkCatalog.ts";
@@ -173,7 +175,11 @@ import {
   fetchCodexDiscoveryModels,
   fetchCodexGithubCatalogModels,
 } from "./discovery/codex";
-import { createCodexDiscoveryFetch, createCodexCatalogReconciler } from "./discovery/codexRoute";
+import {
+  createCodexDiscoveryFetch,
+  createCodexCatalogReconciler,
+  codexRetirementSuggestions,
+} from "./discovery/codexRoute";
 import {
   getCodexClientVersion,
   getCodexClientVersionSource,
@@ -2342,8 +2348,15 @@ export async function GET(
       );
       const reconcileCodexCatalog = createCodexCatalogReconciler(
         staticCodexCatalog,
-        codexDiscoveryMode
+        codexDiscoveryMode,
+        connection.providerSpecificData
       );
+      const cachedAstra = cachedDiscoveryModels.some((model) => model.id === GPT_6_3_ASTRA);
+      const staleAstra =
+        cachedAstra &&
+        !isSyncedAtFresh(
+          typeof connection.syncedModelsAt === "string" ? connection.syncedModelsAt : null
+        );
       const persistFilteredCacheIfNeeded = async (models: readonly { id: string }[]) => {
         if (
           cachedDiscoveryModels.length === models.length &&
@@ -2364,7 +2377,10 @@ export async function GET(
           models: catalog.activeModels,
           source: "cache",
           warning: catalog.warning,
-          discovery: { mode: codexDiscoveryMode },
+          discovery: {
+            mode: codexDiscoveryMode,
+            ...(staleAstra ? { astra: { reason: "stale-discovery" } } : {}),
+          },
           ...(includeCandidates ? { candidateModels: catalog.candidateModels } : {}),
           // The catalog is the provider's own; the client version filtered it.
           failure: { code: "CLIENT_TOO_OLD" },
@@ -2413,8 +2429,31 @@ export async function GET(
           liveCatalog.activeModels,
           cachedDiscoveryModels
         );
-        const catalog = keepStored ? reconcileCodexCatalog(cachedDiscoveryModels) : liveCatalog;
-        if (!keepStored) {
+        // Preserve the degraded catalog guard for other models. A fresh answer for
+        // Astra invalidates any older capability snapshot, even on version lookup failure.
+        const offered = liveCatalog.activeModels.find((model) => model.id === GPT_6_3_ASTRA);
+        const catalog = keepStored
+          ? reconcileCodexCatalog([
+              ...cachedDiscoveryModels.filter((model) => model.id !== GPT_6_3_ASTRA),
+              ...(offered ? [offered] : []),
+            ])
+          : liveCatalog;
+        if (keepStored)
+          catalog.candidateModels.push(
+            ...liveCatalog.candidateModels.filter((model) => model.id === GPT_6_3_ASTRA)
+          );
+        const retired = keepStored
+          ? []
+          : codexRetirementSuggestions(cachedDiscoveryModels, catalog.activeModels);
+        const reason =
+          liveCatalog.candidateModels.find((model) => model.id === GPT_6_3_ASTRA)
+            ?.compatibilityReason ??
+          (!offered && cachedAstra
+            ? "missing-model"
+            : !offered && githubCatalogModels.some((model) => model.id === GPT_6_3_ASTRA)
+              ? "rollout-unconfirmed"
+              : undefined);
+        if (!keepStored || offered || cachedAstra) {
           await runWithCodexConnectionFence(codexFence, () =>
             persistDiscoveredModels(provider, connectionId, catalog.activeModels)
           );
@@ -2424,9 +2463,22 @@ export async function GET(
           connectionId,
           models: catalog.activeModels,
           source: "api",
-          warning: catalog.warning,
+          warning:
+            [
+              catalog.warning,
+              ...retired.map(
+                ({ prior, replacement }) =>
+                  prior +
+                  " is no longer listed for this account." +
+                  (replacement ? " You can select " + replacement + "." : "")
+              ),
+            ]
+              .filter(Boolean)
+              .join(" ") || undefined,
           discovery: {
             mode: codexDiscoveryMode,
+            ...(retired.length ? { retired } : {}),
+            ...(reason ? { astra: { reason } } : {}),
             clientVersion: {
               version: getCodexClientVersion(),
               source: clientVersionSource,
@@ -2491,6 +2543,7 @@ export async function GET(
           models: catalog.activeModels,
           source: "cache",
           warning: catalog.warning,
+          ...(staleAstra ? { discovery: { astra: { reason: "stale-discovery" } } } : {}),
           ...(codexFallbackFailure ? { failure: codexFallbackFailure } : {}),
         });
       }

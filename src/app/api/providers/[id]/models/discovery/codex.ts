@@ -1,4 +1,11 @@
 import {
+  GPT_6_3_ASTRA,
+  ASTRA_CODEX_MAX_CONTEXT,
+  GPT_6_3_ASTRA_EFFORTS,
+  ASTRA_CODEX_DEFAULT_CONTEXT,
+} from "@omniroute/open-sse/config/gpt62Models.ts";
+import { readAstraMetadata, type CodexModelMetadata } from "@/shared/services/codexModelMetadata";
+import {
   CODEX_CLI_RS_ORIGINATOR,
   getCodexClientVersion,
   getCodexDefaultHeaders,
@@ -29,7 +36,7 @@ export const CODEX_GITHUB_CATALOG_CACHE_TTL_MS = 5 * 60 * 1000;
 
 type JsonRecord = Record<string, unknown>;
 
-export type CodexDiscoveryModel = {
+export type CodexDiscoveryModel = CodexModelMetadata & {
   id: string;
   name: string;
   owned_by: "codex";
@@ -175,7 +182,7 @@ function buildCodexDiscoveryModel(
   if (!id) return null;
 
   const metadata = getCodexModelMetadata(record);
-  if (metadata.supportedInApi === false) return null;
+  if (metadata.supportedInApi === false && id !== GPT_6_3_ASTRA) return null;
 
   const topProvider = asRecord(record.top_provider);
   const limits = asRecord(record.limits);
@@ -185,7 +192,8 @@ function buildCodexDiscoveryModel(
     owned_by: "codex",
     apiFormat: "responses",
     supportedEndpoints: ["responses"],
-    ...(source === "github" ? { discoverySource: source } : {}),
+    ...readAstraMetadata(id, { ...record, discoverySource: source }),
+    ...(source === "github" || id === GPT_6_3_ASTRA ? { discoverySource: source } : {}),
     ...metadata,
     ...readCodexReasoningMetadata(record),
   };
@@ -356,7 +364,9 @@ function mergeLiveAndLocalCodexModel(
 ): CodexDiscoveryModel {
   const merged: CodexDiscoveryModel = { ...localModel, ...liveModel };
   const inputTokenLimit = mergeCapacityLimitConservatively(
-    localModel.inputTokenLimit,
+    liveModel.id === GPT_6_3_ASTRA && liveModel.maxContextWindow
+      ? ASTRA_CODEX_MAX_CONTEXT
+      : localModel.inputTokenLimit,
     liveModel.inputTokenLimit
   );
   const outputTokenLimit = mergeCapacityLimitConservatively(
@@ -410,7 +420,21 @@ export function mergeCodexLiveModelsWithLocalCatalog(
 export function buildCodexLocalFallbackCatalog(
   localCatalogModels: CodexLocalCatalogModel[]
 ): CodexDiscoveryModel[] {
-  return applyCodexDiscoveryFilters(localCatalogModels.map(localCatalogModelToCodexDiscoveryModel));
+  return applyCodexDiscoveryFilters(
+    localCatalogModels.map(localCatalogModelToCodexDiscoveryModel)
+  ).map((model) =>
+    model.id === GPT_6_3_ASTRA
+      ? {
+          ...model,
+          discoveryStatus: "candidate",
+          compatibilityReason: "account-unverified",
+          contextWindow: ASTRA_CODEX_DEFAULT_CONTEXT,
+          maxContextWindow: ASTRA_CODEX_MAX_CONTEXT,
+          supportedThinkingEfforts: [...GPT_6_3_ASTRA_EFFORTS],
+          defaultThinkingEffort: "low",
+        }
+      : model
+  );
 }
 
 /** Return true to KEEP the model. */
@@ -452,12 +476,21 @@ export function reconcileCodexDiscoveryCatalog(
       mode,
       implementedClientVersion,
     });
-    if (compatibility.status === "active") {
-      activeRemoteModels.push({ ...remoteModel, discoveryStatus: "active" });
-    } else if (compatibility.status === "candidate") {
+    if (remoteModel.id === GPT_6_3_ASTRA && remoteModel.discoverySource === "github") {
       candidateModels.push({
         ...remoteModel,
         discoveryStatus: "candidate",
+        compatibilityReason: "account-unverified",
+      });
+    } else if (compatibility.status === "active") {
+      activeRemoteModels.push({ ...remoteModel, discoveryStatus: "active" });
+    } else if (
+      compatibility.status === "candidate" ||
+      (remoteModel.id === GPT_6_3_ASTRA && compatibility.status === "incompatible")
+    ) {
+      candidateModels.push({
+        ...remoteModel,
+        discoveryStatus: compatibility.status,
         compatibilityReason: compatibility.reason,
       });
     }
@@ -523,6 +556,8 @@ export function enrichCodexModelsFromGithubCatalog(
 ): CodexDiscoveryModel[] {
   const byId = new Map(githubCatalogModels.map((model) => [model.id, model]));
   const enriched = models.map((model) => {
+    // Public release metadata cannot establish this account's effort, version or speed limits.
+    if (model.id === GPT_6_3_ASTRA) return model;
     const githubModel = byId.get(model.id);
     return githubModel ? { ...githubModel, ...model } : model;
   });

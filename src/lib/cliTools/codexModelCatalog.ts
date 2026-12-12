@@ -1,3 +1,8 @@
+import { getCodexWireEfforts, readCodexReasoningMetadata } from "@/shared/reasoning/codexEfforts";
+import {
+  GPT_6_3_ASTRA,
+  splitCodexGptReasoningSelector,
+} from "@omniroute/open-sse/config/gpt62Models.ts";
 import { resolveProviderId } from "@/shared/constants/providers";
 
 // Each listed entry carries a full system prompt (~60 KB with Codex 0.162), so the
@@ -26,7 +31,7 @@ export type CodexCatalogEntry = Record<string, unknown> & {
 
 export type CodexModelCatalog = { models: CodexCatalogEntry[] };
 
-export type CatalogModelInput = string | { id?: unknown; context_length?: unknown } | null;
+export type CatalogModelInput = string | CatalogListEntry | null;
 export type CodexContextWindowOverride = { model: string; tokens: number };
 
 const isValidEntry = (entry: unknown): entry is CodexCatalogEntry =>
@@ -103,7 +108,14 @@ export function buildCodexModelCatalog(
     seen.add(model.id);
 
     const baseSlug = model.id.slice(model.id.lastIndexOf("/") + 1);
-    const matched = bySlug.get(baseSlug);
+    const isAstra =
+      (splitCodexGptReasoningSelector(baseSlug)?.baseModel ?? baseSlug) === GPT_6_3_ASTRA;
+    const matched = bySlug.get(baseSlug) ?? (isAstra ? bySlug.get(GPT_6_3_ASTRA) : undefined);
+    if (
+      isAstra &&
+      (!isCodexProviderModel(model.id) || !matched || matched.supported_in_api === false)
+    )
+      continue;
     const entry = structuredClone(matched || defaultTemplate);
 
     entry.slug = model.id;
@@ -118,7 +130,48 @@ export function buildCodexModelCatalog(
     entry.upgrade = null;
     entry.availability_nux = null;
 
-    applyModelCapabilities(entry, !!matched, model.contextLength, contextWindowOverride);
+    if (isAstra) {
+      const source = typeof raw === "object" ? raw : undefined;
+      const tiers = source?.capabilities?.effort_tiers;
+      const advertised = readCodexReasoningMetadata(entry).supportedThinkingEfforts ?? [];
+      const allowed = getCodexWireEfforts(advertised, GPT_6_3_ASTRA).filter(
+        (tier) => !Array.isArray(tiers) || tiers.includes(tier)
+      );
+      if (Array.isArray(entry.supported_reasoning_levels)) {
+        entry.supported_reasoning_levels = entry.supported_reasoning_levels.filter((level) =>
+          allowed.includes(typeof level === "string" ? level : level?.effort)
+        );
+      }
+      const fast =
+        (Array.isArray(source?.additional_speed_tiers) &&
+          source.additional_speed_tiers.includes("fast")) ||
+        (Array.isArray(source?.service_tiers) &&
+          source.service_tiers.some((tier) => tier?.id === "priority"));
+      if (!fast) {
+        entry.service_tiers = [];
+        entry.additional_speed_tiers = [];
+      }
+      const requested =
+        contextWindowOverride?.model === model.id ? contextWindowOverride.tokens : undefined;
+      const limits = [
+        entry.max_context_window,
+        model.contextLength,
+        source?.max_context_window,
+        requested,
+      ].filter((n): n is number => typeof n === "number" && Number.isSafeInteger(n) && n > 0);
+      if (limits.length) {
+        const max = Math.min(...limits);
+        entry.max_context_window = max;
+        entry.context_window = Math.min(
+          requested ?? (typeof entry.context_window === "number" ? entry.context_window : max),
+          requested ??
+            (typeof source?.context_window === "number" && source.context_window > 0
+              ? source.context_window
+              : max),
+          max
+        );
+      }
+    } else applyModelCapabilities(entry, !!matched, model.contextLength, contextWindowOverride);
 
     listedEntries.push(entry);
   }
@@ -163,11 +216,24 @@ function applyModelCapabilities(
   entry.max_context_window = tokens;
 }
 
-type CatalogListEntry = { id?: unknown; type?: unknown; context_length?: unknown };
+type CatalogListEntry = {
+  id?: unknown;
+  type?: unknown;
+  context_length?: unknown;
+  context_window?: unknown;
+  max_context_window?: unknown;
+  capabilities?: { effort_tiers?: unknown };
+  additional_speed_tiers?: unknown;
+  service_tiers?: unknown;
+};
 
 export function readCatalogChatModels(body: { data?: unknown }): CatalogModelInput[] {
   if (!Array.isArray(body?.data)) return [];
   return (body.data as CatalogListEntry[])
     .filter((m) => typeof m?.id === "string" && (!m.type || m.type === "chat"))
-    .map((m) => ({ id: m.id, context_length: m.context_length }));
+    .map((m) =>
+      typeof m.id === "string" && m.id.endsWith("/" + GPT_6_3_ASTRA)
+        ? m
+        : { id: m.id, context_length: m.context_length }
+    );
 }

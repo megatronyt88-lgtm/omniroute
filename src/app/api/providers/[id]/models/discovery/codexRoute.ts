@@ -1,3 +1,5 @@
+import { GPT_6_3_ASTRA } from "@omniroute/open-sse/config/gpt62Models.ts";
+import { isAstraPlanRestricted } from "@/shared/services/codexModelMetadata";
 import { getCodexClientVersion } from "@omniroute/open-sse/config/codexClient.ts";
 import type { SyncedAvailableModel } from "@/lib/db/models";
 import {
@@ -31,7 +33,8 @@ export function createCodexDiscoveryFetch(
 
 export function createCodexCatalogReconciler(
   staticModels: Parameters<typeof reconcileCodexDiscoveryCatalog>[1],
-  mode: CodexDiscoveryMode
+  mode: CodexDiscoveryMode,
+  providerData?: unknown
 ) {
   return (
     remoteModels: readonly (CodexDiscoveryModel | SyncedAvailableModel)[],
@@ -51,6 +54,17 @@ export function createCodexCatalogReconciler(
       mode,
       clientVersion
     );
+    const restricted = catalog.activeModels.find(
+      (model) => model.id === GPT_6_3_ASTRA && isAstraPlanRestricted(model, providerData)
+    );
+    if (restricted) {
+      catalog.activeModels = catalog.activeModels.filter((model) => model !== restricted);
+      catalog.candidateModels.push({
+        ...restricted,
+        discoveryStatus: "incompatible",
+        compatibilityReason: "plan-restricted",
+      });
+    }
     return {
       ...catalog,
       warning: buildCodexClientCompatibilityWarning(
@@ -72,6 +86,19 @@ export function buildCodexClientCompatibilityWarning(
     (model) => model.compatibilityReason === "requires-newer-client" && model.minimalClientVersion
   );
   if (incompatibleModels.length === 0) return fallbackWarning;
+  if (incompatibleModels.some((model) => model.id === GPT_6_3_ASTRA)) {
+    const astra = incompatibleModels.find((model) => model.id === GPT_6_3_ASTRA);
+    return [
+      fallbackWarning,
+      "GPT-6.3 Astra requires a newer Codex connector (" +
+        astra?.minimalClientVersion +
+        "). This connector reports " +
+        clientVersion +
+        ". Refresh discovery after upgrading OmniRoute.",
+    ]
+      .filter(Boolean)
+      .join(" ");
+  }
 
   const requiredVersion = incompatibleModels.reduce(
     (highest, model) =>
@@ -94,4 +121,25 @@ export function buildCodexClientCompatibilityWarning(
     `CODEX_CLIENT_VERSION=${requiredVersion} and restart. Installing Codex CLI is only relevant ` +
     `to the separate codex-app-server provider.`;
   return [fallbackWarning, warning].filter(Boolean).join(" ");
+}
+
+/** Report only models this account previously listed and has now stopped offering. */
+export function codexRetirementSuggestions(
+  previous: readonly { id: string }[],
+  current: readonly { id: string; visibility?: string }[]
+) {
+  const before = new Set(previous.map(({ id }) => id));
+  const after = new Set(current.map(({ id }) => id));
+  const suggestions = [];
+  for (const [prior, replacement] of [
+    ["gpt-5.6-sol", "gpt-6.2-sol"],
+    ["gpt-5.6-terra", "gpt-6.1-terra"],
+  ] as const) {
+    if (!before.has(prior) || after.has(prior)) continue;
+    const available = current.some(
+      (model) => model.id === replacement && model.visibility !== "hide"
+    );
+    suggestions.push({ prior, ...(available ? { replacement } : {}) });
+  }
+  return suggestions;
 }

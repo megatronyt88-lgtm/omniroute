@@ -1,3 +1,4 @@
+import { GPT_6_3_ASTRA, splitCodexGptReasoningSelector } from "../../config/gpt62Models.ts";
 import { isAdaptiveEffort } from "../../services/adaptiveEffort.ts";
 import {
   CODEX_EFFORT_ORDER as EFFORT_ORDER,
@@ -174,7 +175,10 @@ function selectCodexReasoning(
     effort(forcedEffort) ??
     split.effort ??
     requested ??
-    fallbackEffort(reasoning, metadata, connectionDefault, allowDefaults);
+    (split.baseModel === GPT_6_3_ASTRA ||
+    (hasCatalog && splitCodexGptReasoningSelector(split.baseModel)?.baseModel === GPT_6_3_ASTRA)
+      ? effort(connectionDefault)
+      : fallbackEffort(reasoning, metadata, connectionDefault, allowDefaults));
   if (selected === undefined || selected === null) return;
   // New catalog values pass through verbatim, including upstream validation errors.
   // Only the old built-in Ultra aliases retain their historical Max wire mapping.

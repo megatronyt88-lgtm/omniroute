@@ -1,3 +1,4 @@
+import { GPT_6_3_ASTRA } from "@omniroute/open-sse/config/gpt62Models.ts";
 /**
  * Pure merge of registry / synced / custom model rows for the provider detail
  * dashboard (and thus Test All targets). Server-confirmed authoritative catalogs
@@ -104,7 +105,13 @@ export function mergeProviderModelListing(
     // keep them, as /v1/models does.
     return input.providerId === "codex"
       ? appendSyncedEffortVariants(
-          exclusiveMerged.map((model) => ({ ...model, owned_by: "codex" }))
+          exclusiveMerged
+            .filter(
+              (model) =>
+                model.id !== GPT_6_3_ASTRA ||
+                (model.visibility !== "hide" && model.supportedInApi !== false)
+            )
+            .map((model) => ({ ...model, owned_by: "codex" }))
         )
       : exclusiveMerged;
   }
