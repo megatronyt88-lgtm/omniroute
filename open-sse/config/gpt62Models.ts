@@ -3,6 +3,12 @@ export const GPT_6_3_ASTRA_EFFORTS = ["low", "medium", "high", "xhigh", "max"] a
 export const ASTRA_CODEX_DEFAULT_CONTEXT = 272_000;
 export const ASTRA_CODEX_MAX_CONTEXT = 872_000;
 
+export function isAstraSlug(model: string): boolean {
+  return (
+    model === GPT_6_3_ASTRA || splitCodexGptReasoningSelector(model)?.baseModel === GPT_6_3_ASTRA
+  );
+}
+
 export const GPT_6_2_MODEL_IDS = ["gpt-6.2-sol", "gpt-6.2-astra"] as const;
 
 export function isGpt62Model(model: string): boolean {

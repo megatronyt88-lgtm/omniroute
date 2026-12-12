@@ -1,4 +1,4 @@
-import { selectedAstraCatalog } from "./astraInventory.ts";
+import { selectedAstraCatalog, refreshAstraCatalog } from "./astraInventory.ts";
 import {
   MODEL_UNAVAILABLE_SELECTION,
   type CredentialSelectionOptions,
@@ -943,10 +943,7 @@ async function materializeConnection(
   } = {}
 ) {
   const providerSpecificData = await hydrateConnectionProviderSpecificData(connection);
-  const astra =
-    connection.provider === "codex" && extra.requestedModel?.includes("gpt-6.3-astra")
-      ? await selectedAstraCatalog(connection, extra.requestedModel)
-      : {};
+  const astra = await selectedAstraCatalog(connection, extra.requestedModel);
   const apiKeyHealth = providerSpecificData.apiKeyHealth as Record<string, KeyHealth> | undefined;
   if (apiKeyHealth) syncHealthFromDB(connection.id, apiKeyHealth);
   const releaseOAuthSession =
@@ -2593,6 +2590,7 @@ export async function getProviderCredentialsWithQuotaPreflight(
             isConfiguredCutoff(provider, credentials, resilience.quotaPreflight, windowName),
         }
       );
+      if (preflight.proceed) await refreshAstraCatalog(credentials, connectionId);
     } catch (error) {
       selectedCredentials.releaseOAuthSession?.();
       releaseRoutingLeaseFromCredentials(credentials);

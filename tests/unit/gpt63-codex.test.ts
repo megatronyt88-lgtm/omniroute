@@ -74,8 +74,17 @@ test.after(async () => {
 });
 
 test("static and offline catalogs cannot grant account access or override a live denial", () => {
-  const catalog = discovery.buildCodexLocalFallbackCatalog(fallback);
-  assert.equal(catalog.find((m) => m.id === id)?.discoveryStatus, "candidate");
+  const catalog = discovery.buildCodexLocalFallbackCatalog(fallback, true);
+  assert.equal(
+    catalog.models.some((m) => m.id === id),
+    false
+  );
+  assert.equal(catalog.candidateModels?.find((m) => m.id === id)?.discoveryStatus, "candidate");
+  const unverified = discovery.reconcileCodexDiscoveryCatalog(
+    [{ ...normalize(row)[0], discoverySource: undefined }],
+    fallback
+  );
+  assert.equal(unverified.activeModels.length, 0);
   const github = discovery.normalizeCodexGithubCatalogResponse([row]);
   const offline = discovery.reconcileCodexDiscoveryCatalog(github, fallback, "all", "0.177.3");
   assert.equal(offline.activeModels.length, 0);
@@ -270,7 +279,10 @@ test("incompatible modes return a client error before accessing the network", as
       model,
       body: { model, input: "fixture", ...body },
       stream: true,
-      credentials: { accessToken: "fixture" },
+      credentials: {
+        accessToken: "fixture",
+        astraCatalog: { id, status: "available", efforts: fixed, fast: false },
+      },
     });
     assert.ok("response" in result);
     assert.equal(result.response.status, 400, JSON.stringify(body));
@@ -278,8 +290,101 @@ test("incompatible modes return a client error before accessing the network", as
   assert.equal(mock.mock.callCount(), 0);
 });
 
+test("Astra needs a live account and checks the advertised version and effective service tier", async () => {
+  const { validateAstraRequest } = await import("../../open-sse/executors/codex/astraPolicy.ts");
+  const catalog = {
+    id,
+    status: "available",
+    efforts: fixed,
+    fast: false,
+    minimalClientVersion: "0.177.0",
+  };
+  const request = {
+    model: id,
+    body: { model: id },
+    stream: true,
+    credentials: { astraCatalog: catalog },
+  };
+  assert.match(validateAstraRequest({ ...request, credentials: {} }, false, null) ?? "", /catalog/);
+  for (const version of ["banana", "0.177", "0.176.9"]) {
+    assert.ok(
+      validateAstraRequest({ ...request, clientHeaders: { Version: version } }, false, null),
+      version
+    );
+  }
+  for (const version of ["0.177.0", "0.177.3"]) {
+    assert.equal(
+      validateAstraRequest({ ...request, clientHeaders: { Version: version } }, false, null),
+      null
+    );
+  }
+  for (const service_tier of ["", "  "]) {
+    assert.match(
+      validateAstraRequest(
+        { ...request, body: { model: id, service_tier } },
+        false,
+        null,
+        undefined,
+        "priority"
+      ) ?? "",
+      /Fast/
+    );
+  }
+});
+
+test("inventory excludes unsynced accounts and rechecks withdrawal after preflight", async () => {
+  const { selectedAstraCatalog, refreshAstraCatalog, astraAvailability } =
+    await import("../../src/sse/services/astraInventory.ts");
+  const unsynced = await account("no discovery");
+  const inventory = await loadAdvertisedModelsForConnections([unsynced], id);
+  assert.equal(inventory.get(unsynced.id)?.size, 0);
+  const [saved] = await sync(first.id, row);
+  assert.equal(
+    astraAvailability({ ...saved, discoverySource: undefined }, first),
+    "account-unverified"
+  );
+  const credentials = await selectedAstraCatalog(first, id);
+  assert.equal(credentials.astraCatalog?.status, "available");
+  await refreshAstraCatalog(credentials, first.id);
+  assert.equal(credentials.astraCatalog?.status, "available");
+  await sync(first.id, legacy);
+  await refreshAstraCatalog(credentials, first.id);
+  assert.equal(credentials.astraCatalog?.status, "missing-model");
+});
+
+test("an account offering max is eligible even when the first account lacks it", async () => {
+  const second = await account("offers max");
+  const firstLevels = [{ effort: "low" }, { effort: "high" }];
+  await sync(first.id, { ...row, supported_reasoning_levels: firstLevels });
+  await sync(second.id, row);
+  const info = await getModelInfo("cx/" + id + "-max");
+  assert.equal(info.resolvedThinkingEffort, "max");
+  const inventory = await loadAdvertisedModelsForConnections([first, second], id + "-max");
+  assert.equal(inventory.get(first.id)?.size, 0);
+  assert.equal(inventory.get(second.id)?.has(id), true);
+  await sync(second.id, legacy);
+});
+
+test("discovery keeps mixed warnings and distinguishes a filtered model from retirement", async () => {
+  const { buildCodexClientCompatibilityWarning, codexRetirementSuggestions } =
+    await import("../../src/app/api/providers/[id]/models/discovery/codexRoute.ts");
+  const previous = { id: "gpt-5.6-sol" };
+  const live = normalize(row, { slug: previous.id, minimal_client_version: "0.180.0" });
+  const { candidateModels } = discovery.reconcileCodexDiscoveryCatalog(
+    live,
+    fallback,
+    "safe",
+    "0.165.0"
+  );
+  const warning = buildCodexClientCompatibilityWarning(candidateModels, "0.165.0") ?? "";
+  for (const message of ["Astra", "0.177.0", previous.id, "0.180.0"])
+    assert.ok(warning.includes(message), message);
+  assert.deepEqual(codexRetirementSuggestions([previous], [], live), []);
+});
+
 test("catalog templates and client limits stay separate", async () => {
-  const { buildCodexModelCatalog } = await import("../../src/lib/cliTools/codexModelCatalog.ts");
+  const { buildCodexModelCatalog, readCatalogChatModels } =
+    await import("../../src/lib/cliTools/codexModelCatalog.ts");
   const template = { slug: "gpt-5.5" };
   const model = "cx/" + id;
   assert.ok(
@@ -295,6 +400,11 @@ test("catalog templates and client limits stay separate", async () => {
     fixed.map((effort) => ({ effort }))
   );
   assert.deepEqual(matched.service_tiers, []);
+  const [selector] = buildCodexModelCatalog(
+    { models: [row] },
+    readCatalogChatModels({ data: [{ id: model + "-high", additional_speed_tiers: ["fast"] }] })
+  ).models;
+  assert.deepEqual(selector.service_tiers, row.service_tiers);
   const [small] = buildCodexModelCatalog(
     { models: [row] },
     [{ id: model, context_length: 100_000 }],
@@ -354,6 +464,44 @@ test("account catalogs distinguish plan, client, stale and rollout, with account
   await refresh();
   live = [legacy];
   assert.equal((await refresh()).discovery.astra.reason, "missing-model");
+});
+
+test("a failed version lookup preserves non-Astra storage while removing withdrawn Astra", async (t) => {
+  const { GET } = await import("../../src/app/api/providers/[id]/models/route.ts");
+  const { resetCodexClientVersionCacheForTests } =
+    await import("../../open-sse/config/codexClient.ts");
+  const { setSafeOutboundPinnedFetchTestOverride } =
+    await import("../../src/shared/network/safeOutboundFetch.ts");
+  const sol = { ...legacy, minimal_client_version: "0.177.0" };
+  const old = { slug: "gpt-5.5" };
+  await sync(first.id, row, sol, old);
+  delete process.env.CODEX_CLIENT_VERSION;
+  resetCodexClientVersionCacheForTests();
+  discovery.clearCodexGithubCatalogCacheForTests();
+  setSafeOutboundPinnedFetchTestOverride(() => async () => new Response(null, { status: 503 }));
+  t.after(() => {
+    setSafeOutboundPinnedFetchTestOverride(undefined);
+    process.env.CODEX_CLIENT_VERSION = "0.177.3";
+    resetCodexClientVersionCacheForTests();
+    discovery.clearCodexGithubCatalogCacheForTests();
+  });
+  t.mock.method(globalThis, "fetch", async (input: unknown) =>
+    Response.json({ models: String(input).includes("chatgpt.com") ? [old] : [] })
+  );
+  const read = async (refresh = false) => {
+    const url =
+      "http://localhost/api/providers/" + first.id + "/models" + (refresh ? "?refresh=true" : "");
+    const response = await GET(new Request(url), { params: { id: first.id } });
+    assert.equal(response.status, 200);
+    return response.json();
+  };
+  assert.equal((await read(true)).discovery.clientVersion.source, "fallback");
+  await read();
+  const stored = await getSyncedAvailableModelsForConnection("codex", first.id);
+  assert.ok(stored.some((model) => model.id === sol.slug));
+  assert.ok(!stored.some((model) => model.id === id));
+  process.env.CODEX_CLIENT_VERSION = "0.177.3";
+  assert.ok((await read()).models.some((model: { id: string }) => model.id === sol.slug));
 });
 
 test("6.2 speed evidence comes only from the selected account", async () => {

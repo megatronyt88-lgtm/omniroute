@@ -694,10 +694,9 @@ async function resolveModelByProviderInference(modelId: string, extendedContext:
   // connection at all — there is no alternative to preempt, and "no codex credentials"
   // is the honest error. With codex active the preference still beats OpenAI, and an
   // explicit `openai/…` prefix remains the per-request override either way.
+  const candidateProviders = getInferredProvidersForModel(inferenceModelId, activeSyncedProviders);
   if (CODEX_NATIVE_UNPREFIXED_MODELS.has(inferenceModelId)) {
-    const codexNativeAlternatives = (MODEL_TO_PROVIDERS.get(inferenceModelId) || []).filter(
-      (p) => p !== "codex"
-    );
+    const codexNativeAlternatives = candidateProviders.filter((p) => p !== "codex");
     if (codexNativeAlternatives.length === 0 || activeProviders?.has("codex")) {
       return {
         provider: "codex",
@@ -720,7 +719,6 @@ async function resolveModelByProviderInference(modelId: string, extendedContext:
     }
   }
 
-  const candidateProviders = getInferredProvidersForModel(inferenceModelId, activeSyncedProviders);
   const { providers, excludedProviders } = await reconcileInferredProvidersWithActiveCatalog(
     candidateProviders,
     inferenceModelId

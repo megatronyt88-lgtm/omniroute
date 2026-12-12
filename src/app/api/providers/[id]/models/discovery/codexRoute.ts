@@ -1,4 +1,4 @@
-import { GPT_6_3_ASTRA } from "@omniroute/open-sse/config/gpt62Models.ts";
+import { GPT_6_3_ASTRA, isAstraSlug } from "@omniroute/open-sse/config/gpt62Models.ts";
 import { isAstraPlanRestricted } from "@/shared/services/codexModelMetadata";
 import { getCodexClientVersion } from "@omniroute/open-sse/config/codexClient.ts";
 import type { SyncedAvailableModel } from "@/lib/db/models";
@@ -48,16 +48,17 @@ export function createCodexCatalogReconciler(
         owned_by: "codex",
         apiFormat: "responses",
         supportedEndpoints: ["responses"],
-        discoverySource: source,
+        discoverySource:
+          isAstraSlug(model.id) && source === "live" ? model.discoverySource : source,
       })),
       staticModels,
       mode,
       clientVersion
     );
-    const restricted = catalog.activeModels.find(
-      (model) => model.id === GPT_6_3_ASTRA && isAstraPlanRestricted(model, providerData)
+    const restrictedModels = catalog.activeModels.filter(
+      (model) => isAstraSlug(model.id) && isAstraPlanRestricted(model, providerData)
     );
-    if (restricted) {
+    for (const restricted of restrictedModels) {
       catalog.activeModels = catalog.activeModels.filter((model) => model !== restricted);
       catalog.candidateModels.push({
         ...restricted,
@@ -85,21 +86,19 @@ export function buildCodexClientCompatibilityWarning(
   const incompatibleModels = candidateModels.filter(
     (model) => model.compatibilityReason === "requires-newer-client" && model.minimalClientVersion
   );
-  if (incompatibleModels.length === 0) return fallbackWarning;
-  if (incompatibleModels.some((model) => model.id === GPT_6_3_ASTRA)) {
-    const astra = incompatibleModels.find((model) => model.id === GPT_6_3_ASTRA);
-    return [
-      fallbackWarning,
-      "GPT-6.3 Astra requires a newer Codex connector (" +
-        astra?.minimalClientVersion +
-        "). This connector reports " +
-        clientVersion +
-        ". Refresh discovery after upgrading OmniRoute.",
-    ]
-      .filter(Boolean)
-      .join(" ");
-  }
+  const astra = incompatibleModels.find((model) => model.id === GPT_6_3_ASTRA);
+  const astraWarning = astra
+    ? `GPT-6.3 Astra requires a newer Codex connector (${astra.minimalClientVersion}). This connector reports ${clientVersion}. Refresh discovery after upgrading OmniRoute.`
+    : undefined;
+  const others = incompatibleModels.filter((model) => model.id !== GPT_6_3_ASTRA);
+  const warning = others.length ? generalCompatibilityWarning(others, clientVersion) : undefined;
+  return [fallbackWarning, astraWarning, warning].filter(Boolean).join(" ") || undefined;
+}
 
+function generalCompatibilityWarning(
+  incompatibleModels: readonly CodexDiscoveryModel[],
+  clientVersion: string
+) {
   const requiredVersion = incompatibleModels.reduce(
     (highest, model) =>
       (compareCodexDiscoveryVersions(model.minimalClientVersion!, highest) ?? 0) > 0
@@ -113,23 +112,24 @@ export function buildCodexClientCompatibilityWarning(
     .join(", ");
   const remaining = incompatibleModels.length - 3;
   const summary = remaining > 0 ? `${modelIds}, and ${remaining} more` : modelIds;
-  const warning =
+  return (
     `Skipped ChatGPT/Codex models that require a newer HTTP client profile (${summary}). ` +
     `OmniRoute reports ${clientVersion}; this catalog requires at least ${requiredVersion}. ` +
     `Refresh model discovery to update the client profile automatically (unless CODEX_CLIENT_VERSION is set). If it remains too old, ` +
     `upgrade OmniRoute. If this release is otherwise protocol-compatible, temporarily set ` +
     `CODEX_CLIENT_VERSION=${requiredVersion} and restart. Installing Codex CLI is only relevant ` +
-    `to the separate codex-app-server provider.`;
-  return [fallbackWarning, warning].filter(Boolean).join(" ");
+    `to the separate codex-app-server provider.`
+  );
 }
 
 /** Report only models this account previously listed and has now stopped offering. */
 export function codexRetirementSuggestions(
   previous: readonly { id: string }[],
-  current: readonly { id: string; visibility?: string }[]
+  current: readonly { id: string; visibility?: string }[],
+  liveModels: readonly { id: string }[]
 ) {
   const before = new Set(previous.map(({ id }) => id));
-  const after = new Set(current.map(({ id }) => id));
+  const after = new Set(liveModels.map(({ id }) => id));
   const suggestions = [];
   for (const [prior, replacement] of [
     ["gpt-5.6-sol", "gpt-6.2-sol"],

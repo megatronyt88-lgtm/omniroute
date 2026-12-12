@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { GPT_6_3_ASTRA, isGpt62Model } from "@omniroute/open-sse/config/gpt62Models.ts";
+import { isAstraSlug, isGpt62Model } from "@omniroute/open-sse/config/gpt62Models.ts";
 import { getCodexPlanType } from "@omniroute/open-sse/services/codexPlanEligibility.ts";
 
 const label = z.string().trim().min(1).max(120);
@@ -33,7 +33,7 @@ export type CodexModelMetadata = z.infer<typeof fields>;
 /** Isolate optional Codex metadata from the other providers sharing synced-model storage. */
 export function readAstraMetadata(id: string, record: Record<string, unknown>): CodexModelMetadata {
   const speedOnly = isGpt62Model(id) && record.discoverySource === "live";
-  if (id !== GPT_6_3_ASTRA && !speedOnly) return {};
+  if (!isAstraSlug(id) && !speedOnly) return {};
   const result: Record<string, unknown> = {};
   for (const [name, schema] of Object.entries(fields.shape)) {
     if (speedOnly && !["discoverySource", "serviceTiers", "additionalSpeedTiers"].includes(name))

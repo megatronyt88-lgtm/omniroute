@@ -484,6 +484,25 @@ function resolveGeneratedClaudeEffortVariant(
   return null;
 }
 
+function applyCodexThinkingMetadata(
+  metadata: RuntimeModelMeta,
+  providerId: string,
+  resolvedModelId: string,
+  synced: boolean
+) {
+  if (providerId !== "codex") return;
+  // A pooled model may come from a different account. The selected account checks effort.
+  if (resolvedModelId === GPT_6_3_ASTRA) {
+    metadata.supportedThinkingEfforts = getCodexWireEfforts(
+      metadata.supportedThinkingEfforts ?? [],
+      resolvedModelId
+    );
+  } else if (synced && splitCodexGptReasoningSelector(resolvedModelId)) {
+    // An exact suffixed ID can exist even when it advertises no reasoning levels.
+    metadata.supportedThinkingEfforts ??= [];
+  }
+}
+
 async function lookupModelMeta(
   providerId: string,
   modelId: string,
@@ -579,18 +598,7 @@ async function lookupModelMeta(
       registryMatch,
       compatOverrideMatch
     );
-    if (providerId === "codex") {
-      if (resolvedModelId === GPT_6_3_ASTRA) {
-        metadata.supportedThinkingEfforts = getCodexWireEfforts(
-          metadata.supportedThinkingEfforts ?? [],
-          resolvedModelId
-        );
-        if (effort && !metadata.supportedThinkingEfforts.includes(effort)) available = false;
-      } else if (syncedMatch && splitCodexGptReasoningSelector(resolvedModelId)) {
-        // An exact suffixed ID can exist even when it advertises no reasoning levels.
-        metadata.supportedThinkingEfforts ??= [];
-      }
-    }
+    applyCodexThinkingMetadata(metadata, providerId, resolvedModelId, Boolean(syncedMatch));
     if (effort) metadata.resolvedThinkingEffort = effort;
     applyInferredTargetFormat(metadata, syncedMatch, registryMatch, providerId, resolvedModelId);
 

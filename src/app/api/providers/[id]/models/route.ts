@@ -1,4 +1,4 @@
-import { GPT_6_3_ASTRA } from "@omniroute/open-sse/config/gpt62Models.ts";
+import { GPT_6_3_ASTRA, isAstraSlug } from "@omniroute/open-sse/config/gpt62Models.ts";
 import { isSyncedAtFresh } from "@/lib/db/models/syncedCatalogFreshness";
 import { NextResponse } from "next/server";
 import { isQwenworkProvider } from "@omniroute/open-sse/services/qwenwork.ts";
@@ -2351,13 +2351,19 @@ export async function GET(
         codexDiscoveryMode,
         connection.providerSpecificData
       );
-      const cachedAstra = cachedDiscoveryModels.some((model) => model.id === GPT_6_3_ASTRA);
+      const cachedAstra = cachedDiscoveryModels.some((model) => isAstraSlug(model.id));
       const staleAstra =
         cachedAstra &&
         !isSyncedAtFresh(
           typeof connection.syncedModelsAt === "string" ? connection.syncedModelsAt : null
         );
       const persistFilteredCacheIfNeeded = async (models: readonly { id: string }[]) => {
+        // A cached read must not drop version-gated rows or renew stale Astra evidence.
+        if (
+          staleAstra ||
+          shouldKeepStoredCodexCatalog(getCodexClientVersionSource(), models, cachedDiscoveryModels)
+        )
+          return;
         if (
           cachedDiscoveryModels.length === models.length &&
           cachedDiscoveryModels.every((model, index) => model.id === models[index]?.id)
@@ -2391,7 +2397,7 @@ export async function GET(
         return buildResponse({
           provider,
           connectionId,
-          models: buildCodexLocalFallbackCatalog(staticCodexCatalog),
+          ...buildCodexLocalFallbackCatalog(staticCodexCatalog, includeCandidates),
           source: "local_catalog",
           // The operator turned the discovery off: the local catalog is the
           // expected source here, so this is not a degraded discovery.
@@ -2432,19 +2438,20 @@ export async function GET(
         // Preserve the degraded catalog guard for other models. A fresh answer for
         // Astra invalidates any older capability snapshot, even on version lookup failure.
         const offered = liveCatalog.activeModels.find((model) => model.id === GPT_6_3_ASTRA);
-        const catalog = keepStored
-          ? reconcileCodexCatalog([
-              ...cachedDiscoveryModels.filter((model) => model.id !== GPT_6_3_ASTRA),
-              ...(offered ? [offered] : []),
-            ])
-          : liveCatalog;
+        const preserved = keepStored
+          ? [
+              ...cachedDiscoveryModels.filter((model) => !isAstraSlug(model.id)),
+              ...liveCatalog.activeModels.filter((model) => isAstraSlug(model.id)),
+            ]
+          : liveCatalog.activeModels;
+        const catalog = keepStored ? reconcileCodexCatalog(preserved) : liveCatalog;
         if (keepStored)
           catalog.candidateModels.push(
-            ...liveCatalog.candidateModels.filter((model) => model.id === GPT_6_3_ASTRA)
+            ...liveCatalog.candidateModels.filter((model) => isAstraSlug(model.id))
           );
         const retired = keepStored
           ? []
-          : codexRetirementSuggestions(cachedDiscoveryModels, catalog.activeModels);
+          : codexRetirementSuggestions(cachedDiscoveryModels, catalog.activeModels, liveModels);
         const reason =
           liveCatalog.candidateModels.find((model) => model.id === GPT_6_3_ASTRA)
             ?.compatibilityReason ??
@@ -2453,9 +2460,13 @@ export async function GET(
             : !offered && githubCatalogModels.some((model) => model.id === GPT_6_3_ASTRA)
               ? "rollout-unconfirmed"
               : undefined);
-        if (!keepStored || offered || cachedAstra) {
+        if (
+          !keepStored ||
+          liveCatalog.activeModels.some((model) => isAstraSlug(model.id)) ||
+          cachedAstra
+        ) {
           await runWithCodexConnectionFence(codexFence, () =>
-            persistDiscoveredModels(provider, connectionId, catalog.activeModels)
+            persistDiscoveredModels(provider, connectionId, preserved)
           );
         }
         return buildResponse({
@@ -2565,7 +2576,7 @@ export async function GET(
       return buildResponse({
         provider,
         connectionId,
-        models: buildCodexLocalFallbackCatalog(staticCodexCatalog),
+        ...buildCodexLocalFallbackCatalog(staticCodexCatalog, includeCandidates),
         source: "local_catalog",
         intentional: true,
         warning: fallbackWarning,

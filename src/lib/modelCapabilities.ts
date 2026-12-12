@@ -3,6 +3,7 @@ import {
   PROVIDER_MODELS,
 } from "@omniroute/open-sse/config/providerModels.ts";
 import {
+  GPT_6_3_ASTRA,
   splitGpt62ReasoningSelector,
   splitCodexGptReasoningSelector,
 } from "@omniroute/open-sse/config/gpt62Models.ts";
@@ -417,7 +418,13 @@ function stripKnownEffortSuffix(modelId: string): string | null {
   return null;
 }
 
-function getStaticSpec(modelId: string | null, rawModel: string | null): ModelSpec | undefined {
+function getStaticSpec(
+  modelId: string | null,
+  rawModel: string | null,
+  provider?: string | null
+): ModelSpec | undefined {
+  if (provider === "openai" && modelId === GPT_6_3_ASTRA)
+    return getModelSpec("openai/" + modelId, { stripNamespace: false });
   // The routing provider is already resolved. Remaining path segments belong to
   // the upstream model and must not import another provider's leaf capabilities.
   if (modelId) {
@@ -953,7 +960,7 @@ export function getExplicitModelOutputCap(
   const registryModel = getRegistryModel(resolved.provider, resolved.model);
   if (typeof registryModel?.maxOutputTokens === "number") return registryModel.maxOutputTokens;
 
-  const spec = getStaticSpec(resolved.model, resolved.rawModel);
+  const spec = getStaticSpec(resolved.model, resolved.rawModel, resolved.provider);
   return spec?.maxOutputTokens ?? null;
 }
 
@@ -979,7 +986,7 @@ export function getResolvedModelCapabilities(
   // persisted override never feeds back into the comparison that (re)writes it.
   const usePersistedOverrides = options?.persistedOverrides !== false;
   const resolved = resolveCapabilityInput(input);
-  let spec = getStaticSpec(resolved.model, resolved.rawModel);
+  let spec = getStaticSpec(resolved.model, resolved.rawModel, resolved.provider);
   let registryModel = getRegistryModel(resolved.provider, resolved.model);
   let synced = getSyncedCapabilityForResolved(
     resolved.provider,
@@ -1002,7 +1009,7 @@ export function getResolvedModelCapabilities(
     const baseModelId = stripKnownEffortSuffix(resolved.model);
     if (baseModelId && baseModelId !== resolved.model) {
       effortBaseModelId = baseModelId;
-      spec = getStaticSpec(baseModelId, resolved.rawModel);
+      spec = getStaticSpec(baseModelId, resolved.rawModel, resolved.provider);
       registryModel = getRegistryModel(resolved.provider, baseModelId);
       synced = getSyncedCapabilityForResolved(
         resolved.provider,

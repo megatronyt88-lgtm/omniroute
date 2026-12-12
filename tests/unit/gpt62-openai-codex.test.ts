@@ -195,6 +195,12 @@ test.describe("Codex GPT-6.3 Astra", () => {
     const api = getModelSpec(`openai/${model}`);
     assert.equal(api?.contextWindow, 1_050_000);
     assert.equal(api?.maxInputTokens, 922_000);
+    for (const name of [model, "openai/" + model]) {
+      const capabilities = getResolvedModelCapabilities({ provider: "openai", model: name });
+      assert.equal(capabilities.contextWindow, 1_050_000);
+      assert.equal(capabilities.maxInputTokens, 922_000);
+      assert.equal(capabilities.maxOutputTokens, 128_000);
+    }
     assert.equal(api?.maxOutputTokens, 128_000);
   });
 
