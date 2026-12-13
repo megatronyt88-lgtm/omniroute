@@ -1,3 +1,6 @@
+import { createHash } from "node:crypto";
+import { readCodexConnectionFence } from "@/lib/db/codexConnectionFences";
+import { getCodexPlanType } from "@omniroute/open-sse/services/codexPlanEligibility.ts";
 import { getSyncedAvailableModelsForConnection } from "@/lib/db/models";
 import { getProviderConnectionById } from "@/lib/db/providers";
 import { toProviderConnection } from "@/lib/db/providers/lazyConnectionView";
@@ -7,32 +10,10 @@ import {
   splitCodexGptReasoningSelector,
 } from "@omniroute/open-sse/config/gpt62Models.ts";
 import type { SyncedAvailableModel, SyncedAvailableModelsByConnection } from "@/lib/db/models";
-import { isSyncedAtFresh } from "@/lib/db/models/syncedCatalogFreshness";
+import { codexAccountEligibility } from "@/shared/services/codexAccountEligibility";
 import type { ProviderConnectionView } from "@/lib/db/providers/lazyConnectionView";
-import { classifyCodexDiscoveryModel } from "@/shared/services/codexDiscoveryPolicy";
-import { isAstraPlanRestricted } from "@/shared/services/codexModelMetadata";
 
-export function astraAvailability(
-  model: SyncedAvailableModel | undefined,
-  connection: Pick<ProviderConnectionView, "providerSpecificData" | "syncedModelsAt">,
-  version?: string
-) {
-  if (connection.syncedModelsAt && !isSyncedAtFresh(connection.syncedModelsAt))
-    return "stale-discovery";
-  if (!model) return "missing-model";
-  if (model.discoverySource !== "live" || model.catalogOrigin === "registry")
-    return "account-unverified";
-  if (isAstraPlanRestricted(model, connection.providerSpecificData)) return "plan-restricted";
-  // Only dispatch knows the effective version, including caller headers and overrides.
-  if (!version) return model.supportedInApi === false ? "api-not-supported" : "available";
-  const result = classifyCodexDiscoveryModel(model, {
-    source: "live",
-    mode: "safe",
-    implementedClientVersion: version,
-  });
-  if (result.status !== "active") return result.reason;
-  return "available";
-}
+export const astraAvailability = codexAccountEligibility;
 
 /** A live response from one account does not authorize the other accounts in the pool. */
 export function collectAstraInventory(
@@ -40,7 +21,8 @@ export function collectAstraInventory(
   connections: ProviderConnectionView[],
   catalogs: SyncedAvailableModelsByConnection,
   activePoolIds: ReadonlySet<string>,
-  advertised: Map<string, Set<string>>
+  advertised: Map<string, Set<string>>,
+  version?: string
 ) {
   const raw = requestedModel.slice(requestedModel.lastIndexOf("/") + 1);
   if (!isAstraSlug(raw)) return false;
@@ -58,58 +40,88 @@ export function collectAstraInventory(
     if (connection.provider !== "codex") continue;
     const model = catalogs[connection.id]?.find((model) => model.id === target);
     const eligible =
-      astraAvailability(model, connection) === "available" &&
+      astraAvailability(model, connection, version) === "available" &&
       (!effort || model?.supportedThinkingEfforts?.includes(effort));
     advertised.set(connection.id, new Set(eligible ? [target] : []));
   }
   return true;
 }
 
+/** Bind the original offer and route policy across every wait, including quota and retry. */
 function catalogSnapshot(
   model: SyncedAvailableModel | undefined,
   connection: ProviderConnectionView,
-  raw: string
+  version?: string
 ) {
-  return {
-    id: model?.id ?? raw,
-    status: astraAvailability(model, connection),
-    minimalClientVersion: model?.minimalClientVersion,
-    efforts: model?.supportedThinkingEfforts,
-    fast: Boolean(
-      model?.serviceTiers?.some((tier) => tier.id === "priority") ||
-      model?.additionalSpeedTiers?.includes("fast")
-    ),
-  };
+  const data = connection.providerSpecificData;
+  const fence = readCodexConnectionFence(connection.id);
+  const revision = createHash("sha256")
+    .update(
+      JSON.stringify([
+        fence?.ownerEpoch,
+        fence?.credentialRevision,
+        connection.id,
+        connection.projectId,
+        connection.syncedModelsAt,
+        data.workspaceId,
+        data.codexTransport,
+        getCodexPlanType(data),
+        data.requestDefaults,
+        data.blockClientTierFields,
+        model,
+      ])
+    )
+    .digest("hex");
+  return { revision, status: astraAvailability(model, connection, version) };
 }
 
-/** Recheck the selected connection after any lease wait. Never persist this snapshot. */
 export async function selectedAstraCatalog(
   connection: ProviderConnectionView,
-  requestedModel?: string | null
+  requestedModel?: string | null,
+  version?: string
 ) {
   if (connection.provider !== "codex" || !requestedModel) return {};
   const raw = requestedModel.slice(requestedModel.lastIndexOf("/") + 1);
   if (!isAstraSlug(raw)) return {};
   const rows = await getSyncedAvailableModelsForConnection("codex", connection.id);
   const model = rows.find((row) => row.id === raw) ?? rows.find((row) => row.id === GPT_6_3_ASTRA);
-  return { astraCatalog: catalogSnapshot(model, connection, raw) };
+  const target = model?.id ?? raw;
+  const original = catalogSnapshot(model, connection, version);
+  const connectionId = connection.id;
+  return {
+    astraCatalog: {
+      id: target,
+      status: original.status,
+      minimalClientVersion: model?.minimalClientVersion,
+      efforts: model?.supportedThinkingEfforts,
+      fast: Boolean(
+        model?.serviceTiers?.some((tier) => tier.id === "priority") ||
+        model?.additionalSpeedTiers?.includes("fast")
+      ),
+      // Request-local. Neither the revision nor any account details go on the wire.
+      async revalidate(selectedId = connectionId) {
+        if (selectedId !== connectionId) return "account-unavailable";
+        if (original.status !== "available") return original.status;
+        const active = toProviderConnection(await getProviderConnectionById(connectionId));
+        if (!active.isActive || active.provider !== "codex") return "account-unavailable";
+        const current = await getSyncedAvailableModelsForConnection("codex", connectionId);
+        const latest = catalogSnapshot(
+          current.find((row) => row.id === target),
+          active,
+          version
+        );
+        if (latest.status !== "available") return latest.status;
+        return latest.revision === original.revision ? "available" : "catalog-changed";
+      },
+    },
+  };
 }
 
-/** Quota preflight can outlast a discovery refresh. Recheck the exact selected slug. */
+/** Only a previously selected account can be rechecked. Never choose another. */
 export async function refreshAstraCatalog(credentials: object, connectionId: string) {
   if (!("astraCatalog" in credentials)) return;
-  const prior = credentials.astraCatalog;
-  if (!prior || typeof prior !== "object" || !("id" in prior) || typeof prior.id !== "string")
-    return;
-  const active = toProviderConnection(await getProviderConnectionById(connectionId));
-  if (!active?.isActive || active.provider !== "codex") {
-    credentials.astraCatalog = { id: prior.id, status: "missing-model", fast: false };
-    return;
-  }
-  const rows = await getSyncedAvailableModelsForConnection("codex", connectionId);
-  credentials.astraCatalog = catalogSnapshot(
-    rows.find((row) => row.id === prior.id),
-    active,
-    prior.id
-  );
+  const prior = credentials.astraCatalog as
+    { status: string; revalidate?: (id: string) => Promise<string> } | undefined;
+  if (prior?.status === "available" && prior.revalidate)
+    prior.status = await prior.revalidate(connectionId);
 }

@@ -117,11 +117,20 @@ export function mergeProviderModelListing(
   }
 
   const syncedById = new Map(synced.map((model) => [model.id, model]));
-  const builtInModels = input.registryModels.map((model) => ({
-    ...model,
-    ...(input.providerId === "codex" ? syncedById.get(model.id) : {}),
-    source: "system",
-  }));
+  const builtInModels = input.registryModels
+    .filter(
+      (model) =>
+        input.providerId !== "codex" ||
+        model.id !== GPT_6_3_ASTRA ||
+        (syncedById.get(model.id)?.discoverySource === "live" &&
+          syncedById.get(model.id)?.visibility !== "hide" &&
+          syncedById.get(model.id)?.supportedInApi !== false)
+    )
+    .map((model) => ({
+      ...model,
+      ...(input.providerId === "codex" ? syncedById.get(model.id) : {}),
+      source: "system",
+    }));
   const registryIds = new Set(builtInModels.map((model) => model.id));
   const syncedExtras = synced
     .filter((model) => model.id && !registryIds.has(model.id))

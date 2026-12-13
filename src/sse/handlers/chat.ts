@@ -1,5 +1,7 @@
 import { getComboPreflightModelInfo } from "./chat/comboPreflightModelInfo.ts";
 import { requiresQoderHttpTransport } from "@omniroute/open-sse/services/qoderCapabilities";
+import { resolveCodexAdvertisedVersion } from "@omniroute/open-sse/config/codexClient.ts";
+import { isAstraSlug } from "@omniroute/open-sse/config/gpt62Models.ts";
 import { randomUUID } from "crypto";
 import { resolveChatRequestBody } from "./requestBody";
 import { getComboCredentialAvailability } from "./comboCredentialAvailability.ts";
@@ -2051,6 +2053,9 @@ async function handleSingleModelChat(
           ownerConnectionId: museOwner?.connectionId,
           options: {
             ...availabilityOptions,
+            ...(provider === "codex" && isAstraSlug(model)
+              ? { codexClientVersion: resolveCodexAdvertisedVersion(clientRawRequest?.headers) }
+              : {}),
             connectionRestrictionSources: restrictions.sources,
             requireToolCalling: requiresQoderHttpTransport(body),
             sessionKey: museOwner ? null : occupancySessionKey,

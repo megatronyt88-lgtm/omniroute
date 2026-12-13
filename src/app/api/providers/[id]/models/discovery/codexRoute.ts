@@ -1,4 +1,5 @@
 import { GPT_6_3_ASTRA, isAstraSlug } from "@omniroute/open-sse/config/gpt62Models.ts";
+import { codexPlanRestricted } from "@/shared/services/codexAccountEligibility";
 import { isAstraPlanRestricted } from "@/shared/services/codexModelMetadata";
 import { getCodexClientVersion } from "@omniroute/open-sse/config/codexClient.ts";
 import type { SyncedAvailableModel } from "@/lib/db/models";
@@ -125,10 +126,18 @@ function generalCompatibilityWarning(
 /** Report only models this account previously listed and has now stopped offering. */
 export function codexRetirementSuggestions(
   previous: readonly { id: string }[],
-  current: readonly { id: string; visibility?: string }[],
-  liveModels: readonly { id: string }[]
+  current: readonly {
+    id: string;
+    visibility?: string;
+    supportedInApi?: boolean;
+    availableInPlans?: readonly string[];
+  }[],
+  liveModels: readonly { id: string }[],
+  providerData?: unknown,
+  selected?: unknown
 ) {
   const before = new Set(previous.map(({ id }) => id));
+  if (typeof selected === "string") before.add(selected.replace(/^(?:cx|codex)\//, ""));
   const after = new Set(liveModels.map(({ id }) => id));
   const suggestions = [];
   for (const [prior, replacement] of [
@@ -136,9 +145,15 @@ export function codexRetirementSuggestions(
     ["gpt-5.6-terra", "gpt-6.1-terra"],
   ] as const) {
     if (!before.has(prior) || after.has(prior)) continue;
-    const available = current.some(
-      (model) => model.id === replacement && model.visibility !== "hide"
-    );
+    const available =
+      after.has(replacement) &&
+      current.some(
+        (model) =>
+          model.id === replacement &&
+          model.visibility !== "hide" &&
+          model.supportedInApi !== false &&
+          !codexPlanRestricted(model.availableInPlans, providerData)
+      );
     suggestions.push({ prior, ...(available ? { replacement } : {}) });
   }
   return suggestions;

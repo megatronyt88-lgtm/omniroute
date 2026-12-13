@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { isAstraSlug, isGpt62Model } from "@omniroute/open-sse/config/gpt62Models.ts";
-import { getCodexPlanType } from "@omniroute/open-sse/services/codexPlanEligibility.ts";
+import { codexPlanRestricted } from "./codexAccountEligibility";
 
 const label = z.string().trim().min(1).max(120);
 const labels = label.array().max(128);
@@ -36,7 +36,12 @@ export function readAstraMetadata(id: string, record: Record<string, unknown>): 
   if (!isAstraSlug(id) && !speedOnly) return {};
   const result: Record<string, unknown> = {};
   for (const [name, schema] of Object.entries(fields.shape)) {
-    if (speedOnly && !["discoverySource", "serviceTiers", "additionalSpeedTiers"].includes(name))
+    if (
+      speedOnly &&
+      !["discoverySource", "serviceTiers", "additionalSpeedTiers", "availableInPlans"].includes(
+        name
+      )
+    )
       continue;
     const key = name.replace(/[A-Z]/g, (c) => "_" + c.toLowerCase());
     const parsed = schema.safeParse(Object.hasOwn(record, key) ? record[key] : record[name]);
@@ -46,11 +51,5 @@ export function readAstraMetadata(id: string, record: Record<string, unknown>): 
 }
 
 export function isAstraPlanRestricted(model: CodexModelMetadata, providerSpecificData: unknown) {
-  const plan = getCodexPlanType(providerSpecificData);
-  return Boolean(
-    plan &&
-    plan !== "unknown" &&
-    model.availableInPlans &&
-    !model.availableInPlans.some((planType) => getCodexPlanType({ planType }) === plan)
-  );
+  return codexPlanRestricted(model.availableInPlans, providerSpecificData);
 }

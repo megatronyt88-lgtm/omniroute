@@ -1371,6 +1371,7 @@ async function prepareCatalogBuild(
       // An authoritative active synced catalog replaces the static registry.
       // Partial discovery providers still use exact-id coverage suppression so
       // their intentionally omitted static routes remain available.
+      if (canonicalProviderId === "codex" && model.id === GPT_6_3_ASTRA) continue;
       const syncedForProvider = syncedModelIdsByCanonicalProvider.get(canonicalProviderId);
       const exclusiveListing =
         providerUsesExclusiveSyncedListing(canonicalProviderId) ||
@@ -1465,7 +1466,8 @@ async function prepareCatalogBuild(
 
   // Hidden Codex IDs remain explicitly routable without a synthetic public alias.
   const syncedAstra = syncedModelsByProvider.codex?.find((model) => model.id === GPT_6_3_ASTRA);
-  const hideAstra = syncedAstra?.visibility === "hide" || syncedAstra?.supportedInApi === false;
+  const hideAstra =
+    !syncedAstra || syncedAstra.visibility === "hide" || syncedAstra.supportedInApi === false;
   for (const modelId of CODEX_NATIVE_UNPREFIXED_MODELS) {
     if (hideAstra && modelId === GPT_6_3_ASTRA) continue;
     if (isCodexDiscoveryModelExcluded({ id: modelId })) continue;

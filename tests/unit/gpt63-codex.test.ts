@@ -11,7 +11,8 @@ process.env.CODEX_CLIENT_VERSION = "0.177.3";
 await import("../_helpers/offlineCatalogDiscovery.ts");
 
 const { resetDbInstance } = await import("../../src/lib/db/core.ts");
-const { createProviderConnection } = await import("../../src/lib/db/providers.ts");
+const { createProviderConnection, getProviderConnectionById, updateProviderConnection } =
+  await import("../../src/lib/db/providers.ts");
 const { getSyncedAvailableModelsForConnection } = await import("../../src/lib/db/models.ts");
 const discovery = await import("../../src/app/api/providers/[id]/models/discovery/codex.ts");
 const { persistDiscoveredModels } = await import("../../src/lib/providerModels/modelDiscovery.ts");
@@ -47,8 +48,9 @@ const row = {
 const legacy = { slug: "gpt-6.2-sol" };
 const normalize = (...models: unknown[]) => discovery.normalizeCodexModelsResponse({ models });
 const { toProviderConnection } = await import("../../src/lib/db/providers/lazyConnectionView.ts");
-const account = async (name: string) =>
-  toProviderConnection(
+const snapshots = new Map<string, ReturnType<typeof toProviderConnection>>();
+const account = async (name: string) => {
+  const connection = toProviderConnection(
     await createProviderConnection({
       provider: "codex",
       authType: "oauth",
@@ -58,9 +60,15 @@ const account = async (name: string) =>
       providerSpecificData: { planType: "plus" },
     })
   );
+  snapshots.set(connection.id, connection);
+  return connection;
+};
 const first = await account("first");
 async function sync(connectionId: string, ...models: unknown[]) {
   await persistDiscoveredModels("codex", connectionId, normalize(...models));
+  const snapshot = snapshots.get(connectionId);
+  if (snapshot)
+    Object.assign(snapshot, toProviderConnection(await getProviderConnectionById(connectionId)));
   return getSyncedAvailableModelsForConnection("codex", connectionId);
 }
 
@@ -520,4 +528,103 @@ test("6.2 speed evidence comes only from the selected account", async () => {
     ]);
     assert.equal(offline.serviceTiers, undefined);
   }
+});
+
+test("Astra requires a fresh account, matching plan and compatible connector even for a live row", async () => {
+  const { astraAvailability, collectAstraInventory } =
+    await import("../../src/sse/services/astraInventory.ts");
+  const [offer] = await sync(first.id, { ...row, available_in_plans: ["pro"] });
+  const current = {
+    ...first,
+    providerSpecificData: { planType: "pro" },
+    syncedModelsAt: new Date().toISOString(),
+  };
+  for (const syncedModelsAt of [null, "", "not-a-date", "2019-01-01T00:00:00Z"]) {
+    assert.equal(
+      astraAvailability(offer, { ...current, syncedModelsAt }),
+      "stale-discovery",
+      String(syncedModelsAt)
+    );
+  }
+  assert.equal(astraAvailability(offer, current), "available");
+  assert.equal((await publicIds()).includes("cx/" + id), false);
+  assert.equal(astraAvailability({ ...offer, visibility: "hide" }, current), "available");
+  assert.equal(
+    astraAvailability(offer, { ...current, providerSpecificData: { planType: "plus" } }),
+    "plan-restricted"
+  );
+  assert.equal(
+    astraAvailability(offer, { ...current, providerSpecificData: {} }),
+    "plan-restricted"
+  );
+  assert.equal(astraAvailability(offer, current, "0.176.1"), "requires-newer-client");
+  for (const connection of [
+    { ...current, isActive: false },
+    { ...current, testStatus: "expired" },
+    { ...current, testStatus: "banned" },
+  ]) {
+    const inventory = new Map<string, Set<string>>();
+    collectAstraInventory(
+      id,
+      [connection],
+      { [first.id]: [offer] },
+      new Set([first.id]),
+      inventory
+    );
+    assert.equal(inventory.get(first.id)?.size, 0);
+  }
+});
+
+test("Astra selection revalidates entitlement and capability revision after a wait", async () => {
+  const { selectedAstraCatalog, refreshAstraCatalog } =
+    await import("../../src/sse/services/astraInventory.ts");
+  const client = await account("waiting");
+  await sync(client.id, row);
+  const selected = await selectedAstraCatalog(
+    toProviderConnection(await getProviderConnectionById(client.id)),
+    id
+  );
+  assert.equal(selected.astraCatalog?.status, "available");
+  await sync(client.id, { ...row, supported_reasoning_levels: [{ effort: "low" }] });
+  await refreshAstraCatalog(selected, client.id);
+  assert.notEqual(selected.astraCatalog?.status, "available");
+  const retry = await selectedAstraCatalog(
+    toProviderConnection(await getProviderConnectionById(client.id)),
+    id
+  );
+  assert.equal(retry.astraCatalog?.status, "available");
+  await updateProviderConnection(client.id, { testStatus: "expired" });
+  await refreshAstraCatalog(retry, client.id);
+  assert.notEqual(retry.astraCatalog?.status, "available");
+});
+
+test("retirement offers only a current replacement for this account's prior 5.6 selection", async () => {
+  const { codexRetirementSuggestions } =
+    await import("../../src/app/api/providers/[id]/models/discovery/codexRoute.ts");
+  const previous = [{ id: "gpt-5.6-sol" }];
+  const replacement = { id: "gpt-6.2-sol" };
+  assert.deepEqual(codexRetirementSuggestions(previous, [replacement], []), [
+    { prior: previous[0].id },
+  ]);
+  assert.deepEqual(
+    codexRetirementSuggestions([], [replacement], [replacement], {}, "cx/gpt-5.6-sol"),
+    [{ prior: previous[0].id, replacement: replacement.id }]
+  );
+  assert.deepEqual(
+    codexRetirementSuggestions(
+      previous,
+      [{ ...replacement, availableInPlans: ["pro"] }],
+      [replacement],
+      { planType: "plus" }
+    ),
+    [{ prior: previous[0].id }]
+  );
+  assert.deepEqual(codexRetirementSuggestions([], [replacement], [replacement]), []);
+  assert.deepEqual(codexRetirementSuggestions(previous, [replacement], [replacement]), [
+    { prior: previous[0].id, replacement: replacement.id },
+  ]);
+  assert.deepEqual(
+    codexRetirementSuggestions(previous, [{ ...replacement, visibility: "hide" }], [replacement]),
+    [{ prior: previous[0].id }]
+  );
 });

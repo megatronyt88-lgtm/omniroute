@@ -2357,6 +2357,9 @@ export async function GET(
         !isSyncedAtFresh(
           typeof connection.syncedModelsAt === "string" ? connection.syncedModelsAt : null
         );
+      const currentCache = staleAstra
+        ? cachedDiscoveryModels.filter((model) => !isAstraSlug(model.id))
+        : cachedDiscoveryModels;
       const persistFilteredCacheIfNeeded = async (models: readonly { id: string }[]) => {
         // A cached read must not drop version-gated rows or renew stale Astra evidence.
         if (
@@ -2375,7 +2378,7 @@ export async function GET(
       };
 
       if (!refresh && cachedDiscoveryModels.length > 0) {
-        const catalog = reconcileCodexCatalog(cachedDiscoveryModels);
+        const catalog = reconcileCodexCatalog(currentCache);
         await persistFilteredCacheIfNeeded(catalog.activeModels);
         return buildResponse({
           provider,
@@ -2451,7 +2454,13 @@ export async function GET(
           );
         const retired = keepStored
           ? []
-          : codexRetirementSuggestions(cachedDiscoveryModels, catalog.activeModels, liveModels);
+          : codexRetirementSuggestions(
+              cachedDiscoveryModels,
+              catalog.activeModels,
+              liveModels,
+              connection.providerSpecificData,
+              connection.defaultModel
+            );
         const reason =
           liveCatalog.candidateModels.find((model) => model.id === GPT_6_3_ASTRA)
             ?.compatibilityReason ??
@@ -2546,7 +2555,7 @@ export async function GET(
           : undefined;
 
       if (fallbackSource === "cache") {
-        const catalog = reconcileCodexCatalog(cachedDiscoveryModels, "live", fallbackWarning);
+        const catalog = reconcileCodexCatalog(currentCache, "live", fallbackWarning);
         await persistFilteredCacheIfNeeded(catalog.activeModels);
         return buildResponse({
           provider,

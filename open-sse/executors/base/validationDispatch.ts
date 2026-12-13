@@ -23,6 +23,7 @@ export type ProviderCredentials = {
     minimalClientVersion?: string;
     efforts?: readonly string[];
     fast: boolean;
+    revalidate?: (id?: string) => Promise<string>;
   };
 };
 

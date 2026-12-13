@@ -906,6 +906,9 @@ export class CodexExecutor extends BaseExecutor {
     }
 
     if (isAstraRequest(nextInput.model)) {
+      const selected = nextInput.credentials.astraCatalog;
+      if (selected?.status === "available" && selected.revalidate)
+        selected.status = await selected.revalidate(nextInput.credentials.connectionId);
       const reason = validateAstraRequest(
         nextInput,
         isCodexAppServerRequired(nextInput.credentials),

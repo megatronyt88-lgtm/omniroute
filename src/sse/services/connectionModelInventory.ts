@@ -64,6 +64,7 @@ type InventoryAccumulator = {
   // a disabled or deleted account must not decide that "some account lists the model".
   perAccountPoolIds: Set<string>;
   codexPoolIds: Set<string>;
+  codexClientVersion?: string;
 };
 
 function recordPerAccountInventory(
@@ -140,7 +141,8 @@ async function collectProviderInventory(
         connections,
         byConnection,
         acc.codexPoolIds,
-        acc.advertised
+        acc.advertised,
+        acc.codexClientVersion
       )
     )
       return;
@@ -226,7 +228,8 @@ function recordAzureDeployments(
 export async function loadAdvertisedModelsForConnections(
   connections: ProviderConnectionView[],
   requestedModel: string | null,
-  poolConnections: ProviderConnectionView[] = connections
+  poolConnections: ProviderConnectionView[] = connections,
+  codexClientVersion?: string
 ): Promise<Map<string, Set<string>>> {
   const advertised = new Map<string, Set<string>>();
   if (!requestedModel) return advertised;
@@ -245,6 +248,7 @@ export async function loadAdvertisedModelsForConnections(
   const acc: InventoryAccumulator = {
     advertised,
     perAccountInventory: new Map<string, Set<string>>(),
+    codexClientVersion,
     perAccountMalformed: false,
     perAccountPoolIds: new Set([...poolConnections, ...connections].map((c) => c.id)),
     codexPoolIds: new Set(poolConnections.filter((c) => c.provider === "codex").map((c) => c.id)),
