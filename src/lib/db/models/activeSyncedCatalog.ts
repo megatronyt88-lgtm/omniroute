@@ -575,19 +575,48 @@ async function readListingCustomModels(
   return {};
 }
 
+// Filter before the provider union. An account with a stale or hidden
+// offer must not mask a current offer from another account.
+function filterCodexOffers(
+  connections: Array<Record<string, unknown>>,
+  connectionIds: ReadonlySet<string>,
+  modelsByConnection: Record<string, SyncedAvailableModel[]>
+) {
+  for (const account of connections) {
+    const id = String(account.id);
+    if (!connectionIds.has(id) || !modelsByConnection[id]) continue;
+    modelsByConnection[id] = modelsByConnection[id].filter(
+      (offer) =>
+        !isAstraSlug(offer.id) ||
+        (offer.visibility !== "hide" &&
+          codexAccountEligibility(offer, {
+            syncedModelsAt: account.syncedModelsAt,
+            providerSpecificData: account.providerSpecificData,
+            authType: account.authType,
+            testStatus: account.testStatus,
+            rateLimitedUntil: account.rateLimitedUntil,
+          }) === "available")
+    );
+  }
+}
+
+function activeListingAccounts() {
+  return getRawProviderConnections({ isActive: true }, undefined, undefined, [
+    "id",
+    "provider",
+    "synced_models_at",
+    "provider_specific_data",
+    "test_status",
+    "auth_type",
+    "rate_limited_until",
+  ]);
+}
+
 export async function getAllActiveSyncedModels(
   options: GetAllActiveSyncedModelsOptions = {}
 ): Promise<Record<string, SyncedAvailableModel[]>> {
   try {
-    const connections = await getRawProviderConnections({ isActive: true }, undefined, undefined, [
-      "id",
-      "provider",
-      "synced_models_at",
-      "provider_specific_data",
-      "test_status",
-      "auth_type",
-      "rate_limited_until",
-    ]);
+    const connections = await activeListingAccounts();
 
     const { connectionIdsByProvider, admissionRefsByProvider } =
       groupListableConnections(connections);
@@ -605,26 +634,8 @@ export async function getAllActiveSyncedModels(
           admissionRefsByProvider.get(providerId) ?? []
         ).byConnection;
 
-        // Filter before the provider union so one stale or hidden account cannot mask
-        // a current offer from another. Explicit requests have their own admission check.
-        if (providerId === "codex") {
-          for (const account of connections) {
-            const id = String(account.id);
-            if (!connectionIds.has(id) || !modelsByConnection[id]) continue;
-            modelsByConnection[id] = modelsByConnection[id].filter(
-              (offer) =>
-                !isAstraSlug(offer.id) ||
-                (offer.visibility !== "hide" &&
-                  codexAccountEligibility(offer, {
-                    syncedModelsAt: account.syncedModelsAt,
-                    providerSpecificData: account.providerSpecificData,
-                    authType: account.authType,
-                    testStatus: account.testStatus,
-                    rateLimitedUntil: account.rateLimitedUntil,
-                  }) === "available")
-            );
-          }
-        }
+        if (providerId === "codex")
+          filterCodexOffers(connections, connectionIds, modelsByConnection);
 
         // Dispatch (getActiveSyncedCatalog) unions registry dispatch-tagged
         // rows into discovery; listing must agree, or model pickers fed by

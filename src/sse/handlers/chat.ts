@@ -1597,6 +1597,16 @@ function readEmptyStreamSiblingRecoveryFlag(): boolean {
   }
 }
 
+function astraCallerOptions(
+  provider: string,
+  model: string,
+  request: { headers?: Record<string, string> | null } | null
+) {
+  return provider === "codex" && isAstraSlug(model)
+    ? { codexClientVersion: resolveCodexAdvertisedVersion(request?.headers) }
+    : {};
+}
+
 /** Handle one resolved model through gates, credentials, and retry/fallback. */
 async function handleSingleModelChat(
   body: any,
@@ -2053,9 +2063,7 @@ async function handleSingleModelChat(
           ownerConnectionId: museOwner?.connectionId,
           options: {
             ...availabilityOptions,
-            ...(provider === "codex" && isAstraSlug(model)
-              ? { codexClientVersion: resolveCodexAdvertisedVersion(clientRawRequest?.headers) }
-              : {}),
+            ...astraCallerOptions(provider, model, clientRawRequest),
             connectionRestrictionSources: restrictions.sources,
             requireToolCalling: requiresQoderHttpTransport(body),
             sessionKey: museOwner ? null : occupancySessionKey,

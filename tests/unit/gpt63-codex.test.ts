@@ -146,6 +146,25 @@ async function publicIds(): Promise<string[]> {
   return (await response.json()).data.map((m: { id: string }) => m.id);
 }
 
+test("a fallback picker cannot reintroduce a hidden Astra row as a synced extra", () => {
+  for (const syncedCatalogAuthoritative of [false, true]) {
+    for (const policy of [{ visibility: "hide" }, { supportedInApi: false }]) {
+      const listing = mergeProviderModelListing({
+        providerId: "codex",
+        registryModels: [{ id }],
+        syncedModels: [
+          { id, discoverySource: "live", supportedThinkingEfforts: ["max"], ...policy },
+          { id: "gpt-6.2-sol", discoverySource: "live" },
+        ],
+        customModels: [],
+        syncedCatalogAuthoritative,
+      });
+      assert.ok(listing.some((model) => model.id === "gpt-6.2-sol"));
+      assert.ok(!listing.some((model) => model.id === id || model.id === id + "-max"));
+    }
+  }
+});
+
 test("both pickers expose only supported fixed effort aliases and preserve the default", async () => {
   const syncedModels = await sync(first.id, row);
   const listing = mergeProviderModelListing({
