@@ -183,6 +183,7 @@ test("both pickers expose only supported fixed effort aliases and preserve the d
     );
     assert.equal(ids.includes("cx/" + id + suffix), expected, suffix);
   }
+  assert.deepEqual((await getModelInfo("cx/" + id)).supportedThinkingEfforts, fixed);
   await sync(first.id, { ...row, visibility: "hide" });
   assert.ok(!(await publicIds()).includes("cx/" + id));
   assert.equal((await getModelInfo("cx/" + id)).model, id);
@@ -260,6 +261,7 @@ test("Claude, Chat and Responses preserve Astra's ID, omission, literal suffixes
   assert.equal(fast.status, 200, "fast " + (await fast.text()));
   assert.equal(captured.at(-1)?.service_tier, "priority");
   await sync(first.id, row, { slug: id + "-high" });
+  assert.deepEqual((await getModelInfo("cx/" + id + "-high")).supportedThinkingEfforts, []);
   const response = await responses.POST(
     new Request("http://localhost/api/v1/responses", {
       method: "POST",

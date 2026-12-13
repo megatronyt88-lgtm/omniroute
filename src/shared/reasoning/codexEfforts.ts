@@ -1,5 +1,11 @@
-import { GPT_6_3_ASTRA, GPT_6_3_ASTRA_EFFORTS } from "@omniroute/open-sse/config/gpt62Models.ts";
+import {
+  GPT_6_3_ASTRA,
+  GPT_6_3_ASTRA_EFFORTS,
+  splitCodexGptReasoningSelector,
+} from "@omniroute/open-sse/config/gpt62Models.ts";
 import { z } from "zod";
+
+export { splitCodexGptReasoningSelector };
 
 const effortSchema = z
   .string()
@@ -38,4 +44,23 @@ export function getCodexWireEfforts(efforts: readonly string[], modelId?: string
       ? GPT_6_3_ASTRA_EFFORTS.some((value) => value === effort)
       : effort !== "ultra" && effort !== "persistent"
   );
+}
+
+export function applyCodexThinkingMetadata(
+  metadata: { supportedThinkingEfforts?: string[] },
+  providerId: string,
+  resolvedModelId: string,
+  synced: boolean
+): void {
+  if (providerId !== "codex") return;
+  // A pooled model may come from a different account. The selected account checks effort.
+  if (resolvedModelId === GPT_6_3_ASTRA) {
+    metadata.supportedThinkingEfforts = getCodexWireEfforts(
+      metadata.supportedThinkingEfforts ?? [],
+      resolvedModelId
+    );
+  } else if (synced && splitCodexGptReasoningSelector(resolvedModelId)) {
+    // An exact suffixed ID can exist even when it advertises no reasoning levels.
+    metadata.supportedThinkingEfforts ??= [];
+  }
 }

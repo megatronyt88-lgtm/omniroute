@@ -1,4 +1,3 @@
-import { getCodexWireEfforts } from "@/shared/reasoning/codexEfforts";
 // Re-export from open-sse with localDb integration
 import { isReservedComboName } from "@/lib/combos/autoNames";
 import { getStoredAutoComboByName, resolveStoredAutoCombo } from "@/lib/combos/storedAutoCombo";
@@ -8,6 +7,10 @@ import { getComboById, getComboByNameInsensitive } from "@/lib/db/combos";
 import { getCachedComboByName } from "@/lib/db/readCache";
 import { getCachedProviderNodes, getCachedSettings } from "@/lib/db/readCache";
 
+import {
+  applyCodexThinkingMetadata,
+  splitCodexGptReasoningSelector,
+} from "@/shared/reasoning/codexEfforts";
 import { getSyncedAutoAliases } from "@/lib/providerModels/syncedAutoAliases.ts";
 import { getActiveSyncedCatalog } from "@/lib/db/models/activeSyncedCatalog";
 import { getModelCompatOverrides } from "@/lib/db/models/compat";
@@ -24,11 +27,7 @@ import {
 } from "@omniroute/open-sse/services/model.ts";
 import { getLearnedReasoningEffortForModel } from "@omniroute/open-sse/services/learnedReasoningEffortCaps.ts";
 import { REGISTRY } from "@omniroute/open-sse/config/providerRegistry.ts";
-import {
-  GPT_6_3_ASTRA,
-  splitCodexGptReasoningSelector,
-  splitGpt62ReasoningSelector,
-} from "@omniroute/open-sse/config/gpt62Models.ts";
+import { splitGpt62ReasoningSelector } from "@omniroute/open-sse/config/gpt62Models.ts";
 import { isUnverifiedCheaperInferenceBatchVariant } from "@omniroute/open-sse/config/providers/registry/cheaperinference/modelPolicy.ts";
 import {
   ANTIGRAVITY_MODEL_ALIASES,
@@ -482,25 +481,6 @@ function resolveGeneratedClaudeEffortVariant(
     return { baseModelId, level, liveBase };
   }
   return null;
-}
-
-function applyCodexThinkingMetadata(
-  metadata: RuntimeModelMeta,
-  providerId: string,
-  resolvedModelId: string,
-  synced: boolean
-) {
-  if (providerId !== "codex") return;
-  // A pooled model may come from a different account. The selected account checks effort.
-  if (resolvedModelId === GPT_6_3_ASTRA) {
-    metadata.supportedThinkingEfforts = getCodexWireEfforts(
-      metadata.supportedThinkingEfforts ?? [],
-      resolvedModelId
-    );
-  } else if (synced && splitCodexGptReasoningSelector(resolvedModelId)) {
-    // An exact suffixed ID can exist even when it advertises no reasoning levels.
-    metadata.supportedThinkingEfforts ??= [];
-  }
 }
 
 async function lookupModelMeta(
