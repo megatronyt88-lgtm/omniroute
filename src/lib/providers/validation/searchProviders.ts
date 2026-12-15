@@ -332,6 +332,18 @@ export const SEARCH_VALIDATOR_CONFIGS: Record<
       headers: { Authorization: `Bearer ${apiKey}` },
     },
   }),
+  // Deliberately incomplete body (no query) so the probe never runs a billable
+  // search: an accepted key answers with a request-validation 4xx (< 500 → valid),
+  // a rejected key with 401/403. The key goes to the fixed DeepSeek host;
+  // validateSearchProvider never follows redirects.
+  "deepseek-search": (apiKey) => ({
+    url: "https://api.deepseek.com/v1/tools/search",
+    init: {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Authorization: `Bearer ${apiKey}` },
+      body: JSON.stringify({ count: 1 }),
+    },
+  }),
   tinyfish: (apiKey) => ({
     url: "https://api.fetch.tinyfish.ai",
     init: {

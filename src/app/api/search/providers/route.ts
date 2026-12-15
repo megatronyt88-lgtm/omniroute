@@ -79,6 +79,13 @@ const FETCH_PROVIDERS: FetchProviderDef[] = [
     fetchFormats: ["markdown"],
   },
   {
+    id: "deepseek-search",
+    name: "DeepSeek Fetch",
+    costPerQuery: 0.00075,
+    freeMonthlyQuota: 0,
+    fetchFormats: ["markdown"],
+  },
+  {
     id: "aimlapi",
     name: "AI/ML API Toolbox",
     costPerQuery: AIMLAPI_TOOLBOX_MAX_COST_USD,

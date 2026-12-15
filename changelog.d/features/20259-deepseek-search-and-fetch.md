@@ -1,0 +1,1 @@
+- **feat(search):** DeepSeek Search & Fetch (`deepseek-search`) is now a web search + web fetch provider — POST /v1/tools/search and /v1/tools/fetch over the existing DeepSeek API key, exposed through /v1/search and /v1/web/fetch ([#20259](https://github.com/cheaper-inference/OmniRoute/issues/20259))

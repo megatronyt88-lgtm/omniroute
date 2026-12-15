@@ -560,6 +560,28 @@ export const SEARCH_PROVIDERS: Record<string, SearchProviderConfig> = {
     fixedBaseUrl: true,
   },
 
+  // DeepSeek Search & Fetch (https://api-docs.deepseek.com/guides/search): the same
+  // API key as the DeepSeek chat provider (SEARCH_CREDENTIAL_FALLBACKS below) also
+  // serves POST /v1/tools/fetch — see open-sse/executors/deepseek-fetch.ts. Billed
+  // per successful request ($0.75/1k, count-independent), so costPerQuery is one
+  // request at that rate. The key only ever goes to this fixed host (the builder
+  // ignores base URL overrides and refuses redirects).
+  "deepseek-search": {
+    id: "deepseek-search",
+    name: "DeepSeek Search",
+    baseUrl: "https://api.deepseek.com/v1/tools/search",
+    method: "POST",
+    authType: "apikey",
+    authHeader: "bearer",
+    costPerQuery: 0.00075,
+    freeMonthlyQuota: 0,
+    searchTypes: ["web"],
+    defaultMaxResults: 5,
+    maxMaxResults: 50,
+    timeoutMs: 10_000,
+    cacheTTLMs: 5 * 60 * 1000,
+  },
+
   // Subscription-backed, not free: auto-selected as a credentialed last resort only when
   // CODEX_SEARCH_AUTO_FALLBACK_ENABLED is on (src/lib/search/codexSearchAutoFallback.ts).
   "codex-search": {
@@ -603,6 +625,7 @@ export function summarizeSearchFreeQuotas(
  */
 export const SEARCH_CREDENTIAL_FALLBACKS: Record<string, string | string[]> = {
   "perplexity-search": "perplexity",
+  "deepseek-search": "deepseek",
   "ollama-search": "ollama-cloud",
   "zai-search": "zai",
   "jina-search": "jina-ai",
@@ -652,6 +675,7 @@ export const SEARCH_PROVIDER_ALIASES: Record<string, string> = {
   anysearch_search: "anysearch-search",
   parallel: "parallel-search",
   keenable: "keenable-search",
+  deepseek: "deepseek-search",
   codex_search: "codex-search",
   aimlapi: AIMLAPI_SEARCH_PROVIDER_ID,
   aiml: AIMLAPI_SEARCH_PROVIDER_ID,
