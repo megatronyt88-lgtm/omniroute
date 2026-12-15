@@ -122,10 +122,28 @@ test("anthropic sends max effort upstream to every model that lists it", async (
   }
 });
 
-test("anthropic does not price models retired on the Claude API", async () => {
+test("retired Claude models keep historical pricing outside the selectable catalog", async () => {
   const { getDefaultPricing } = await import("../../src/shared/constants/pricing.ts");
-  const anthropic = (getDefaultPricing() as Record<string, Record<string, unknown>>).anthropic;
-  // https://platform.claude.com/docs/en/about-claude/model-deprecations: calls return a 404.
+  const anthropic = (
+    getDefaultPricing() as Record<string, Record<string, { input?: number; output?: number }>>
+  ).anthropic;
+  const rates = (id: string) => [anthropic[id]?.input, anthropic[id]?.output];
+  // Retired models are no longer selectable, but archived usage_history rows may
+  // have no stored cost snapshot and still need their original rates.
+  const historical: Array<[string[], number[]]> = [
+    [
+      ["claude-sonnet-4-5-20250929", "claude-sonnet-4-20250514", "claude-sonnet-4"],
+      [3, 15],
+    ],
+    [
+      ["claude-opus-4-5-20251101", "claude-opus-4-20250514", "claude-opus-4"],
+      [15, 75],
+    ],
+    [["claude-3-5-sonnet-20241022"], [3, 15]],
+  ];
+  for (const [ids, expected] of historical) {
+    for (const id of ids) assert.deepEqual(rates(id), expected, id);
+  }
   for (const id of [
     "claude-sonnet-4-5-20250929",
     "claude-sonnet-4-20250514",
@@ -133,9 +151,8 @@ test("anthropic does not price models retired on the Claude API", async () => {
     "claude-opus-4-20250514",
     "claude-opus-4",
     "claude-3-5-sonnet-20241022",
+    "claude-opus-4-5-20251101",
   ]) {
-    assert.equal(anthropic[id], undefined, id);
+    assert.equal(model(id), undefined, `${id} must stay out of the selectable catalog`);
   }
-  // Opus 4.5 is outside the supported set (deprecated, retiring 2027-01-22).
-  assert.equal(anthropic["claude-opus-4-5-20251101"], undefined);
 });

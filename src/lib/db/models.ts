@@ -6,6 +6,7 @@
 
 import { isAntigravityClientOnlyModelId } from "@omniroute/open-sse/config/antigravityModelAliases.ts";
 import { isRetiredGitHubCopilotModelId } from "@omniroute/open-sse/config/providers/registry/github/retiredModels.ts";
+import { resolveProviderModelAlias } from "@omniroute/open-sse/services/modelCanonicalization.ts";
 import {
   isCheaperInferenceBatchVariant,
   isUnverifiedCheaperInferenceBatchVariant,
@@ -1219,9 +1220,11 @@ export function getHiddenModelsByProvider(modality: string = "chat"): Map<string
 
   return new Map(
     [...visibilityByProvider].flatMap(([providerId, visibility]) => {
-      const hiddenModels = [...visibility].flatMap(([modelId, isHidden]) =>
-        isHidden ? [modelId] : []
-      );
+      const hiddenModels = [...visibility].flatMap(([modelId, isHidden]) => {
+        if (!isHidden) return [];
+        const canonicalId = resolveProviderModelAlias(providerId, modelId);
+        return canonicalId && canonicalId !== modelId ? [modelId, canonicalId] : [modelId];
+      });
       return hiddenModels.length > 0 ? [[providerId, new Set(hiddenModels)] as const] : [];
     })
   );

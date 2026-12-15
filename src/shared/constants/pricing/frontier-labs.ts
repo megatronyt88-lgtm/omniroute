@@ -182,6 +182,58 @@ export const DEFAULT_PRICING_FRONTIER = {
     },
   },
   anthropic: {
+    // Retired models stay priced for historical usage accounting: older
+    // usage_history rows may carry no stored cost snapshot, so deleting a
+    // rate would silently turn their archived cost into zero.
+    "claude-sonnet-4-20250514": {
+      input: 3.0,
+      output: 15.0,
+      cached: 1.5,
+      reasoning: 15.0,
+      cache_creation: 3.0,
+    },
+    "claude-opus-4-20250514": {
+      input: 15.0,
+      output: 75.0,
+      cached: 7.5,
+      reasoning: 112.5,
+      cache_creation: 15.0,
+    },
+    "claude-3-5-sonnet-20241022": {
+      input: 3.0,
+      output: 15.0,
+      cached: 1.5,
+      reasoning: 15.0,
+      cache_creation: 3.0,
+    },
+    "claude-opus-4-5-20251101": {
+      input: 15.0,
+      output: 75.0,
+      cached: 7.5,
+      reasoning: 112.5,
+      cache_creation: 15.0,
+    },
+    "claude-sonnet-4-5-20250929": {
+      input: 3.0,
+      output: 15.0,
+      cached: 1.5,
+      reasoning: 15.0,
+      cache_creation: 3.0,
+    },
+    "claude-sonnet-4": {
+      input: 3.0,
+      output: 15.0,
+      cached: 1.5,
+      reasoning: 15.0,
+      cache_creation: 3.0,
+    },
+    "claude-opus-4": {
+      input: 15.0,
+      output: 75.0,
+      cached: 7.5,
+      reasoning: 112.5,
+      cache_creation: 15.0,
+    },
     // Claude 4.5 Haiku — modelo eco mais recente da Anthropic (2025-10)
     // Cache read $0.10 / 5-minute cache write $1.25 per MTok:
     // https://platform.claude.com/docs/en/about-claude/pricing
