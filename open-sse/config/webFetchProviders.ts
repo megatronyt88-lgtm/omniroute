@@ -40,4 +40,6 @@ export const WEB_FETCH_FREE_QUOTA: Readonly<
   // Search and Fetch share the organization's allowance. https://docs.keenable.ai/credits
   "keenable-search": { monthly: 100_000, unit: "requests", sharedWithSearch: true },
   aimlapi: { monthly: 0, unit: "requests" },
+  // Paid per successful request; no free allowance (search freeMonthlyQuota: 0).
+  "deepseek-search": { monthly: 0, unit: "requests" },
 };

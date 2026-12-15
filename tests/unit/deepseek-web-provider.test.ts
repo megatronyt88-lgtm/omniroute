@@ -11,11 +11,12 @@
 
 import test from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync } from "node:fs";
+import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-process.env.DATA_DIR = mkdtempSync(join(tmpdir(), "omniroute-deepseek-web-"));
+const TEST_DATA_DIR = mkdtempSync(join(tmpdir(), "omniroute-deepseek-web-"));
+process.env.DATA_DIR = TEST_DATA_DIR;
 
 const { handleSearch } = await import("../../open-sse/handlers/search.ts");
 const { SEARCH_PROVIDERS, resolveSearchProviderId, getSearchCredentialFallbacks } =
@@ -29,6 +30,13 @@ const { SEARCH_VALIDATOR_CONFIGS } =
   await import("../../src/lib/providers/validation/searchProviders.ts");
 const { v1WebFetchSchema } = await import("../../src/shared/validation/schemas/apiV1.ts");
 const { AI_PROVIDERS } = await import("../../src/shared/constants/providers.ts");
+
+const { resetDbInstance } = await import("../../src/lib/db/core.ts");
+
+test.after(() => {
+  resetDbInstance();
+  rmSync(TEST_DATA_DIR, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+});
 
 const config = SEARCH_PROVIDERS["deepseek-search"];
 const params = {
@@ -128,7 +136,10 @@ test("deepseek-search is wired as a webSearch + webFetch catalog provider", () =
   ];
   assert.ok(entry, "deepseek-search must be in the provider catalog");
   assert.deepEqual(entry.serviceKinds, ["webSearch", "webFetch"]);
-  assert.equal(entry.alias, "deepseek");
+  // Self-alias, not "deepseek": that id is the chat provider, and claiming it
+  // here shadowed deepseek/* in the shared alias maps (combo effort tiers).
+  // Search-side resolution still maps "deepseek" → "deepseek-search" above.
+  assert.equal(entry.alias, "deepseek-search");
   assert.ok(WEB_FETCH_PROVIDERS.includes("deepseek-search"));
   assert.equal(
     v1WebFetchSchema.safeParse({ url: PAGE_URL, provider: "deepseek-search" }).success,

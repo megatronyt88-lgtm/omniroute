@@ -63,6 +63,18 @@ function readSetting(params: DeepseekSearchParams, key: string): string | undefi
   for (const source of [params.providerOptions, params.providerSpecificData]) {
     const value = source?.[key];
     if (typeof value === "string" && value.trim().length > 0) return value.trim();
+    // A present-but-wrong-typed setting must not be silently dropped.
+    if (value !== undefined) throw new Error(`DeepSeek option "${key}" must be a string`);
+  }
+  return undefined;
+}
+
+/** Boolean option: accepts only an actual boolean; anything else present is an error. */
+function readBooleanSetting(params: DeepseekSearchParams, key: string): boolean | undefined {
+  for (const source of [params.providerOptions, params.providerSpecificData]) {
+    const value = source?.[key];
+    if (typeof value === "boolean") return value;
+    if (value !== undefined) throw new Error(`DeepSeek option "${key}" must be a boolean`);
   }
   return undefined;
 }
@@ -109,14 +121,25 @@ export function buildDeepseekSearchRequest(
     throw new Error(`DeepSeek ori_question must not exceed ${ORI_QUESTION_MAX_CHARS} characters`);
   }
   const localization = readSetting(params, "localization");
+  const needContentOption = readBooleanSetting(params, "need_content");
+
+  // Reserve room for the complete domain operators: truncating the assembled
+  // query could silently cut a -site: exclusion and return excluded domains.
+  const domainSuffix = applyDomainOperators("", params.domainFilter).trim();
+  if (domainSuffix && domainSuffix.length + 1 >= QUERY_MAX_CHARS) {
+    throw new Error(`DeepSeek domain filters exceed the ${QUERY_MAX_CHARS}-character query limit`);
+  }
+  const queryBudget = domainSuffix ? QUERY_MAX_CHARS - domainSuffix.length - 1 : QUERY_MAX_CHARS;
 
   const body: Record<string, unknown> = {
     // DeepSeek caps the query at 128 chars (400 beyond it); truncate rather
     // than fail a call the shared /v1/search validation (500) let through.
-    query: applyDomainOperators(params.query, params.domainFilter).slice(0, QUERY_MAX_CHARS),
+    query: applyDomainOperators(params.query.slice(0, queryBudget), params.domainFilter).slice(
+      0,
+      QUERY_MAX_CHARS
+    ),
     count: Math.min(Math.max(Math.trunc(params.maxResults) || 1, 1), MAX_RESULTS),
-    need_content:
-      params.contentOptions?.full_page === true || params.providerOptions?.need_content === true,
+    need_content: params.contentOptions?.full_page === true || needContentOption === true,
     ...(oriQuestion ? { ori_question: oriQuestion } : {}),
     ...(localization ? { localization } : {}),
   };

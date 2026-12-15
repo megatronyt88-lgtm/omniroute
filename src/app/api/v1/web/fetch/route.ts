@@ -41,6 +41,7 @@ import {
   type RateLimitedCredentials,
 } from "@/app/api/v1/_shared/rateLimit";
 
+import { getSearchCredentialFallbacks } from "@omniroute/open-sse/config/searchRegistry.ts";
 import { runWebEndpointCombo } from "@/lib/combos/webEndpointCombo";
 import { recordUnpricedSpecialtyRequest } from "@/lib/usage/specialtyRequestAccounting";
 import type { ApiKeyPolicyResult } from "@/shared/utils/apiKeyPolicy";
@@ -95,10 +96,26 @@ async function resolveCredentials(
         serviceKind: "webFetch",
       })
     );
-    return (creds as CredentialsLookup) ?? null;
+    if (creds) return creds as CredentialsLookup;
   } catch {
     return null;
   }
+  // Same credential fallbacks as search (e.g. deepseek-search → the DeepSeek
+  // chat key, incl. DEEPSEEK_API_KEY env fallback): an env-only operator must
+  // not get "no credentials" from fetch while search works.
+  for (const fallbackId of getSearchCredentialFallbacks(providerId)) {
+    try {
+      const fallback = withoutKeyScopeBlocked(
+        await getProviderCredentialsWithQuotaPreflight(fallbackId, null, allowedConnections, null, {
+          serviceKind: "webFetch",
+        })
+      );
+      if (fallback) return fallback as CredentialsLookup;
+    } catch {
+      return null;
+    }
+  }
+  return null;
 }
 
 /** A request-time upstream status that means "try the next provider" instead of giving up. */

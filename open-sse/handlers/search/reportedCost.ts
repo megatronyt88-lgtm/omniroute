@@ -115,6 +115,7 @@ export function computeSearchCostUsd(
   requestBody: unknown,
   resultCount: number
 ): number {
+  if (resultCount === 0 && config.freeOnEmptyResults) return 0;
   if (!config.costByMode && !config.resultBlockSize) return config.costPerQuery;
   const parsed = parseRequestBody(requestBody);
   const total =

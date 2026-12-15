@@ -272,7 +272,9 @@ export const SEARCH_PROVIDERS = {
   "deepseek-search": {
     id: "deepseek-search",
     serviceKinds: ["webSearch", "webFetch"],
-    alias: "deepseek",
+    // Self-alias (kimi-search pattern): "deepseek" is the chat provider's id, so
+    // claiming it here would shadow deepseek/* model routing in the alias maps.
+    alias: "deepseek-search",
     name: "DeepSeek Search",
     icon: "search",
     color: "#4D6BFE",

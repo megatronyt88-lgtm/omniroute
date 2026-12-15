@@ -81,6 +81,8 @@ export interface SearchProviderConfig {
    * truthy value (e.g. Exa bills `contents.summary` per summarized result).
    */
   contentsCostPerResult?: Record<string, number>;
+  /** A call returning no results is not billed upstream (DeepSeek Search). */
+  freeOnEmptyResults?: boolean;
 }
 
 export const SEARCH_PROVIDERS: Record<string, SearchProviderConfig> = {
@@ -575,11 +577,13 @@ export const SEARCH_PROVIDERS: Record<string, SearchProviderConfig> = {
     authHeader: "bearer",
     costPerQuery: 0.00075,
     freeMonthlyQuota: 0,
+    freeOnEmptyResults: true,
     searchTypes: ["web"],
     defaultMaxResults: 5,
     maxMaxResults: 50,
     timeoutMs: 10_000,
     cacheTTLMs: 5 * 60 * 1000,
+    fixedBaseUrl: true,
   },
 
   // Subscription-backed, not free: auto-selected as a credentialed last resort only when
