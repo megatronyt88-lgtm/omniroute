@@ -2,6 +2,8 @@ import { getCodeBuddyApiKey } from "@omniroute/open-sse/executors/codebuddy/cred
 import { probeCodeBuddyApiKey } from "@omniroute/open-sse/services/usage/codebuddyConfig.ts";
 import { getEmbeddingProvider } from "@omniroute/open-sse/config/embeddingRegistry.ts";
 import { getRegistryEntry } from "@omniroute/open-sse/config/providerRegistry.ts";
+import { buildJamaiBaseProjectHeaders } from "@omniroute/open-sse/config/providers/registry/jamaibase/index.ts";
+import { MARTLLM_API_BASE_URL } from "@omniroute/open-sse/config/providers/registry/martllm/index.ts";
 import {
   GITLAWB_CHAT_URL,
   GITLAWB_MIMO_PRO_ID,
@@ -32,7 +34,7 @@ import {
   addModelsSuffix,
   resolveBaseUrl,
 } from "./validation/urlHelpers";
-import { toValidationErrorResult } from "./validation/transport";
+import { toValidationErrorResult, validationRead } from "./validation/transport";
 import { isCustomJsonProviderData, validateCustomJsonConnection } from "./validation/customJson";
 import { validateOpencodeProvider } from "./validation/opencode";
 import { validateCloudflareAiProvider } from "./validation/cloudflareAi";
@@ -129,6 +131,12 @@ import { validateCloudgpuProvider } from "./validation/cloudgpu";
 import { validateAdobeFireflyProvider } from "./validation/adobeFirefly";
 import { validateByteplusProvider } from "./validation/byteplus";
 import {
+  validateDatalabProvider,
+  validateLlamaParseProvider,
+  validateOcrWithoutKeyProbe,
+  validateUnstructuredProvider,
+} from "./validation/mediaCoverageProviders";
+import {
   validateV0VercelProvider,
   validateAuggieProvider,
   validateCursorApiProvider,
@@ -144,6 +152,13 @@ import {
   validateXiaomiMimoTokenPlanProvider,
   buildGitlawbValidators,
 } from "./validation/specialtyInline";
+import {
+  buildValidationLogRecord,
+  recordValidationResponse,
+  refineValidationResult,
+  runWithValidationTrace,
+} from "./validation/upstreamRejection";
+import { createLogger } from "@/shared/utils/logger";
 // validateCommandCodeProvider + validateClaudeCodeCompatibleProvider have external importers
 // (provider-nodes/validate route + tests) — re-export to preserve the historical public surface.
 export { validateCommandCodeProvider, validateClaudeCodeCompatibleProvider };
@@ -176,6 +191,8 @@ export async function validateFreebuffProvider({ apiKey }: { apiKey: string }) {
       body: JSON.stringify({}),
       signal: AbortSignal.timeout(15000),
     });
+    // Direct fetch (not the shared transport): record it explicitly.
+    await recordValidationResponse("https://www.codebuff.com/api/v1/freebuff/session", res);
 
     if (res.ok || res.status === 409) {
       return { valid: true, error: null };
@@ -195,7 +212,60 @@ export async function validateFreebuffProvider({ apiKey }: { apiKey: string }) {
   }
 }
 
-export async function validateProviderApiKey({
+async function validateMartllmProvider({ apiKey }: { apiKey: string }) {
+  // The public catalog returns 200 for invalid keys too. Only probe the authenticated balance.
+  const response = await validationRead(`${MARTLLM_API_BASE_URL}/balance`, {
+    method: "GET",
+    headers: { Authorization: `Bearer ${apiKey}` },
+  });
+  if (response.ok) return { valid: true, error: null };
+  if (response.status === 401 || response.status === 403) {
+    return { valid: false, error: "Invalid API key" };
+  }
+  return { valid: false, error: `Validation failed: ${response.status}` };
+}
+
+const validationLog = createLogger("provider-validation");
+
+/**
+ * Validate a provider credential.
+ *
+ * The provider-specific dispatcher runs inside an upstream-response trace (fed by the shared
+ * validation transport) so that a provider-side access refusal — 403 / 451 / geo-block / egress
+ * HTML page — is reported as such instead of the canned "Invalid API key", for every validator
+ * that goes through the transport. One sanitized log line per validation records provider,
+ * endpoint (no query), status and a truncated body — never the key. See ./validation/upstreamRejection.
+ */
+export async function validateProviderApiKey(args: any) {
+  const provider = args?.provider;
+  const apiKey = args?.apiKey;
+  const { value, responses } = await runWithValidationTrace(apiKey, () =>
+    dispatchProviderValidation(args)
+  );
+  const { result, outcome, decisive } = refineValidationResult(
+    value,
+    responses,
+    typeof apiKey === "string" && apiKey ? apiKey : null
+  );
+
+  const rejection =
+    decisive && (decisive.status < 200 || decisive.status >= 400) ? decisive : undefined;
+  const record = buildValidationLogRecord({
+    provider,
+    apiKey,
+    outcome,
+    rejection,
+    probes: responses.length,
+  });
+  if (result && (result as { valid?: boolean }).valid) {
+    validationLog.info(record, "provider key validation passed");
+  } else {
+    validationLog.warn(record, "provider key validation failed");
+  }
+  return result;
+}
+
+async function dispatchProviderValidation({
   provider,
   apiKey,
   providerSpecificData = {},
@@ -260,6 +330,11 @@ export async function validateProviderApiKey({
 
   // ── Specialty provider validation ──
   const SPECIALTY_VALIDATORS = {
+    "ocr-space": validateOcrWithoutKeyProbe,
+    llamaparse: validateLlamaParseProvider,
+    datalab: validateDatalabProvider,
+    unstructured: validateUnstructuredProvider,
+    nutrient: validateOcrWithoutKeyProbe,
     "cloudflare-ai": validateCloudflareAiProvider,
     "v0-vercel": ({ apiKey, providerSpecificData }: any) =>
       validateV0VercelProvider({ apiKey, providerSpecificData, isLocal }),
@@ -322,6 +397,7 @@ export async function validateProviderApiKey({
     // authenticated /api/profile/limits instead.
     megabrain: validateMegabrainProvider,
     cloudgpu: validateCloudgpuProvider,
+    martllm: validateMartllmProvider,
     deepgram: validateDeepgramProvider,
     assemblyai: validateAssemblyAIProvider,
     "rev-ai": validateRevAiProvider,
@@ -526,7 +602,12 @@ export async function validateProviderApiKey({
       return await validateOpenAILikeProvider({
         apiKey,
         baseUrl,
-        headers: entry.headers || {},
+        headers: {
+          ...entry.headers,
+          ...(provider === "jamaibase"
+            ? buildJamaiBaseProjectHeaders(providerSpecificData?.projectId)
+            : {}),
+        },
         providerSpecificData,
         modelId,
         modelsUrl: usesAlibabaRegionalEndpoint ? "" : entry.testKeyModelsUrl || entry.modelsUrl,
