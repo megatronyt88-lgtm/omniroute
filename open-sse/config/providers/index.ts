@@ -411,6 +411,7 @@ import { demonrouteProvider } from "./registry/demonroute/index.ts";
 import { megabrainProvider } from "./registry/megabrain/index.ts";
 import { paraloncloudProvider } from "./registry/paraloncloud/index.ts";
 import { empiriolabsProvider } from "./registry/empiriolabs/index.ts";
+import { trustedrouterProvider } from "./registry/trustedrouter/index.ts";
 import { ttokenProvider } from "./registry/ttoken/index.ts";
 import { cloudgpuProvider } from "./registry/cloudgpu/index.ts";
 import { subqProvider } from "./registry/subq/index.ts";
@@ -832,6 +833,7 @@ export const REGISTRY: Record<string, RegistryEntry> = {
   paraloncloud: paraloncloudProvider,
   empiriolabs: empiriolabsProvider,
   atlascloud: atlascloudProvider,
+  trustedrouter: trustedrouterProvider,
   ttoken: ttokenProvider,
   cloudgpu: cloudgpuProvider,
   subq: subqProvider,
