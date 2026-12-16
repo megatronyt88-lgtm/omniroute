@@ -4,7 +4,13 @@ import {
   applyStackedCompression,
   type StackedCompressionStep,
 } from "./strategySelector.ts";
-import { adaptBodyForCompression } from "./bodyAdapter.ts";
+import {
+  adaptBodyForCompression,
+  applyCompressionMessageSymbols,
+  extractCompressionMessageSymbols,
+} from "./bodyAdapter.ts";
+import { compressContext, estimateTokens } from "../contextManager.ts";
+import { estimateFinalInputTokenBreakdown } from "../../handlers/chatCore/contextEstimation.ts";
 import type {
   CompressionWorkerJob,
   CompressionWorkerMessage,
@@ -25,8 +31,9 @@ function runStackedJob(
   job: CompressionWorkerJob,
   onEngineStep: (step: StackedCompressionStep) => void
 ): CompressionResult {
+  const body = job.body as Record<string, unknown>;
   const adapter = adaptBodyForCompression(
-    job.body,
+    body,
     job.options?.config?.codexResponsesConfig?.preserveToolNames
   );
   const result = applyStackedCompression(adapter.body, job.options?.config?.stackedPipeline, {
@@ -34,6 +41,19 @@ function runStackedJob(
     onEngineStep,
   });
   return adapter.adapted ? { ...result, body: adapter.restore(result.body) } : result;
+}
+
+function runCompressContextJob(job: CompressionWorkerJob): unknown {
+  const targetBody = job.body as Record<string, unknown> | null | undefined;
+  if (targetBody && Array.isArray(targetBody.messages) && job.options?.messageMeta) {
+    applyCompressionMessageSymbols(targetBody.messages, job.options.messageMeta);
+  }
+  const compressed = compressContext(targetBody, job.options);
+  const resultMeta =
+    compressed.body && Array.isArray(compressed.body.messages)
+      ? extractCompressionMessageSymbols(compressed.body.messages)
+      : null;
+  return resultMeta ? { ...compressed, messageMeta: resultMeta } : compressed;
 }
 
 if (!parentPort) throw new Error("compressionWorker must run in a worker thread");
@@ -45,17 +65,29 @@ parentPort.on("message", (job: CompressionWorkerJob) => {
         type: "step",
         step,
       } satisfies CompressionWorkerMessage);
-    const result =
-      job.options?.engineStep === "ultra"
-        ? ultraEngine.apply(job.body, job.options)
-        : job.mode === "stacked"
-          ? runStackedJob(job, onEngineStep)
-          : applyCompression(job.body, job.mode, job.options);
+    let result: unknown;
+    if (job.mode === "estimateTokens") {
+      result = { tokens: estimateTokens(job.body) };
+    } else if (job.mode === "estimateInputTokens") {
+      result = estimateFinalInputTokenBreakdown(
+        job.body as Record<string, unknown> | null | undefined
+      );
+    } else if (job.mode === "compressContext") {
+      result = runCompressContextJob(job);
+    } else {
+      const body = job.body as Record<string, unknown>;
+      result =
+        job.options?.engineStep === "ultra"
+          ? ultraEngine.apply(body, job.options)
+          : job.mode === "stacked"
+            ? runStackedJob(job, onEngineStep)
+            : applyCompression(body, job.mode, job.options);
+    }
     parentPort.postMessage({
       id: job.id,
       type: "result",
       result,
-    } satisfies CompressionWorkerMessage);
+    } satisfies CompressionWorkerMessage<unknown>);
   } catch (error) {
     parentPort.postMessage({
       id: job.id,
