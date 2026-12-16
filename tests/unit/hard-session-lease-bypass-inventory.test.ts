@@ -430,6 +430,9 @@ const EXPECTED: Record<InventoryKind, Record<string, number>> = {
     // `museSessionIsOwned` deciding whether provider failover may change provider.
     "src/sse/handlers/chat/museOwnership.ts": 2,
     "src/sse/handlers/chatHelpers.ts": 1,
+    // After quota preflight, Astra rechecks the catalog for the already selected
+    // connection. This state read (class C) cannot select or dispatch to a new account.
+    "src/sse/services/astraInventory.ts": 1,
     "src/sse/services/auth.ts": 4,
     // #20525: Codex OAuth refresh reads the *already-selected* connection's row
     // before persisting a rotated token, solely to reject an owner mismatch.

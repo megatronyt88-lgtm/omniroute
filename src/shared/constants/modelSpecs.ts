@@ -9,6 +9,7 @@ import { resolveRegisteredFeatureFlag } from "@/shared/utils/featureFlagResolver
 export type GeminiThinkingLevel = "minimal" | "low" | "medium" | "high" | "xhigh";
 
 export interface ModelSpec {
+  maxInputTokens?: number;
   maxOutputTokens?: number;
   contextWindow?: number;
   defaultThinkingBudget?: number;
@@ -173,6 +174,11 @@ const GEMINI_36_FLASH_MODEL_SPEC = {
 
 export const MODEL_SPECS: Record<string, ModelSpec> = {
   // Public API limits; Codex's smaller window lives in its provider registry.
+  "openai/gpt-6.3-astra": {
+    contextWindow: 1_050_000,
+    maxInputTokens: 922_000,
+    maxOutputTokens: 128_000,
+  },
   "gpt-6.2-sol": {
     ...GPT_5_6_MODEL_SPEC,
     aliases: ["openai/gpt-6.2-sol"],
