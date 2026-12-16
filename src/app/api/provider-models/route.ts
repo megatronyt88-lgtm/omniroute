@@ -404,6 +404,7 @@ export async function PUT(request) {
       preserveOpenAIDeveloperRole,
       upstreamHeaders,
       compatByProtocol,
+      noLog,
       contextWindowOverride,
       maxOutputTokenOverride,
       supportsVision,
@@ -428,6 +429,7 @@ export async function PUT(request) {
     if ("preserveOpenAIDeveloperRole" in raw)
       updates.preserveOpenAIDeveloperRole = preserveOpenAIDeveloperRole;
     if ("upstreamHeaders" in raw) updates.upstreamHeaders = upstreamHeaders;
+    if ("noLog" in raw) updates.noLog = noLog;
     if ("supportsVision" in raw) updates.supportsVision = supportsVision;
     if ("isFree" in raw) updates.isFree = isFree;
     // #9820: video-generation job preset — schema is non-nullable optional, so
@@ -463,7 +465,9 @@ export async function PUT(request) {
     // that would turn a native/synced catalog model into a "custom" one
     // (/v1/models overlay, apiFormat flip, availability under a live catalog).
     const contextOnly =
-      ["contextWindowOverride", "thinkingReplay", "requestDefaults"].some((key) => key in raw) &&
+      ["contextWindowOverride", "thinkingReplay", "requestDefaults", "noLog"].some(
+        (key) => key in raw
+      ) &&
       Object.keys(raw).every((k) =>
         [
           "provider",
@@ -471,6 +475,7 @@ export async function PUT(request) {
           "contextWindowOverride",
           "thinkingReplay",
           "requestDefaults",
+          "noLog",
         ].includes(k)
       );
     const requestSettings = { thinkingReplay, requestDefaults };
@@ -498,6 +503,7 @@ export async function PUT(request) {
             "preserveOpenAIDeveloperRole",
             "upstreamHeaders",
             "compatByProtocol",
+            "noLog",
             "contextWindowOverride",
             "maxOutputTokenOverride",
             "apiFormat",
@@ -511,6 +517,7 @@ export async function PUT(request) {
           "preserveOpenAIDeveloperRole" in raw ||
           "upstreamHeaders" in raw ||
           "compatByProtocol" in raw ||
+          "noLog" in raw ||
           "contextWindowOverride" in raw ||
           "maxOutputTokenOverride" in raw ||
           "apiFormat" in raw ||
@@ -562,6 +569,9 @@ export async function PUT(request) {
             supportsVision === null || typeof supportsVision === "boolean"
               ? supportsVision
               : undefined;
+        }
+        if ("noLog" in raw) {
+          patch.noLog = noLog === null || typeof noLog === "boolean" ? noLog : undefined;
         }
         if (Object.keys(patch).length > 0) {
           mergeModelCompatOverride(provider, storedModelId, patch);
