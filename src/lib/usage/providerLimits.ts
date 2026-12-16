@@ -101,6 +101,12 @@ import {
   type ProviderConnectionLike,
 } from "./providerLimits/credentialRefresh";
 export { shouldAttemptRotatingRefresh } from "./providerLimits/credentialRefresh";
+import {
+  captureObservedAntigravityLocks,
+  clearRecoveredAntigravityFamilyLocks,
+  shouldBypassQuotaCacheForActiveAntigravityFamilyLock,
+} from "./providerLimits/antigravityFamilyLockRecovery";
+export { clearRecoveredAntigravityFamilyLocks } from "./providerLimits/antigravityFamilyLockRecovery";
 type JsonRecord = Record<string, unknown>;
 type SyncSource = "manual" | "scheduled";
 
@@ -1055,6 +1061,7 @@ async function fetchLiveProviderLimitsWithOptions(
   connectionId: string,
   options: {
     forceRefresh?: boolean;
+    bypassQuotaCache?: boolean;
     allowRotatingRefresh?: boolean;
     includeResetCredits?: boolean;
   } = {}
@@ -1088,6 +1095,12 @@ async function fetchLiveProviderLimitsWithOptions(
     };
   }
 
+  if (shouldBypassQuotaCacheForActiveAntigravityFamilyLock(connection, options)) {
+    options = { ...options, bypassQuotaCache: true };
+  }
+
+  const observedAntigravityLocks = captureObservedAntigravityLocks(connection);
+
   if (connection.authType !== "oauth") {
     // L3: route the API-key usage/quota fetch through the connection's proxy context,
     // mirroring the OAuth branch below (proxyInfo?.proxy ?? null). Without this, API-key
@@ -1120,6 +1133,11 @@ async function fetchLiveProviderLimitsWithOptions(
     connection = await syncClaudeExtraUsageStateIfNeeded(connection, usage);
     connection = await syncClaudeBootstrapIfNeeded(connection, usage);
     connection = await syncAntigravitySubscriptionIfNeeded(connection, usage);
+    connection = await clearRecoveredAntigravityFamilyLocks(
+      connection,
+      usage,
+      observedAntigravityLocks
+    );
     connection = await maybeClearRecoveredQuotaState(connection, usage);
     return { connection, usage };
   }
@@ -1291,6 +1309,11 @@ async function fetchLiveProviderLimitsWithOptions(
     connection = await syncClaudeExtraUsageStateIfNeeded(connection, result.usage);
     connection = await syncClaudeBootstrapIfNeeded(connection, result.usage);
     connection = await syncAntigravitySubscriptionIfNeeded(connection, result.usage);
+    connection = await clearRecoveredAntigravityFamilyLocks(
+      connection,
+      result.usage,
+      observedAntigravityLocks
+    );
     // Observations remain valid across a newer same-owner failure; recovery does not.
     connection = await runWithCodexConnectionFence(
       codexFence,
