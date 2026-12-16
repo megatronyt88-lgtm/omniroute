@@ -2568,6 +2568,7 @@ async function handleChatCoreInner({
       payload,
       {
         ...options,
+        model: effectiveModel,
         provider,
         sourceFormat,
         // #16236: in-place mid-conversation system turns are a per-connection opt-in.
