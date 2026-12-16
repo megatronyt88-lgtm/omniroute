@@ -245,6 +245,7 @@ async function handleSyntxEditRequest(params: {
 
 /** Reference/prompt payload an edit dispatch needs, shared by single + combo paths. */
 interface ImageEditContext {
+  controls: EditInput["controls"];
   options?: Record<string, unknown>;
   prompt: string;
   size: string | null;
@@ -257,6 +258,10 @@ interface ImageEditContext {
   keyScope: ComboKeyScope;
   request: Request;
   accounting: EditAccountingBase;
+}
+
+function usesOpenAIEditControls(config: ReturnType<typeof getImageProvider> | null) {
+  return !config || config.format === "codex-responses" || config.id === "openrouter";
 }
 
 /** A combo target that resolved to an edit-capable provider/node. */
@@ -360,6 +365,7 @@ async function dispatchImageEditTarget(
     }
     const editImage = () =>
       handleCodexImageEdit({
+        controls: ctx.controls,
         provider: parsed.provider,
         model: parsed.model,
         providerConfig,
@@ -482,6 +488,7 @@ async function dispatchImageEditTarget(
 
   if (providerConfig?.id === "openrouter") {
     return (await handleOpenRouterImageEdit({
+      controls: ctx.controls,
       provider: parsed.provider,
       model: parsed.model,
       baseUrl: providerConfig.baseUrl,
@@ -519,6 +526,7 @@ async function dispatchImageEditTarget(
     };
   }
   return (await handleOpenAIImageEdit({
+    controls: ctx.controls,
     provider: customProviderId,
     model: customModel,
     credentials: credentials as never,
@@ -625,6 +633,17 @@ async function executeImageEditCombo(comboName: string, ctx: ImageEditContext): 
   }
   const scoped = await scopeComboTargetsForKey(editTargets, ctx.keyScope, comboName);
   if (scoped.rejection) return scoped.rejection;
+
+  // A malformed client control must not become a target-local error and trigger fallback.
+  if (
+    "error" in ctx.controls &&
+    editTargets.some(
+      ({ providerConfig }) =>
+        usesOpenAIEditControls(providerConfig) || providerConfig?.format === "adobe-firefly-image"
+    )
+  ) {
+    return errorResponse(ctx.controls.status, ctx.controls.error);
+  }
 
   const orderedTargets = orderCapabilityTargets({
     comboName,
@@ -763,6 +782,7 @@ async function postHandler(request: Request, _context?: unknown) {
       if (scope.rejection) return scope.rejection;
       return executeImageEditCombo(fullModel, {
         options: input.options,
+        controls: input.controls,
         prompt,
         size,
         responseFormat,
@@ -811,6 +831,9 @@ async function postHandler(request: Request, _context?: unknown) {
 
   const parsed = parseImageModel(resolvedModel);
   const providerConfig = parsed.provider ? getImageProvider(parsed.provider) : null;
+  if ("error" in input.controls && usesOpenAIEditControls(providerConfig)) {
+    return errorResponse(input.controls.status, input.controls.error);
+  }
   const prepareFalInput = getFalCompatibilityPreparer();
   const falNative = prepareFalInput !== null;
   if (isBuiltinOpenAIEditProvider(providerConfig)) {
@@ -948,6 +971,7 @@ async function postHandler(request: Request, _context?: unknown) {
         ),
         () =>
           handleCodexImageEdit({
+            controls: input.controls,
             provider: parsed.provider,
             model: parsed.model,
             providerConfig,
@@ -1141,6 +1165,7 @@ async function postHandler(request: Request, _context?: unknown) {
       editAccounting(accounting, parsed.provider, parsed.model, credentials),
       () =>
         handleOpenRouterImageEdit({
+          controls: input.controls,
           provider: parsed.provider,
           model: parsed.model,
           baseUrl: providerConfig.baseUrl,
@@ -1297,6 +1322,7 @@ async function postHandler(request: Request, _context?: unknown) {
     ),
     () =>
       handleOpenAIImageEdit({
+        controls: input.controls,
         provider: customProviderId,
         model: customModel,
         credentials: credentials as {
