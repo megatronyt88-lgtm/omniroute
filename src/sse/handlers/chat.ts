@@ -224,6 +224,11 @@ import { getCircuitBreaker, isLocalStreamLifecycleError } from "../../shared/uti
 import { maybeMarkChatAccountExhaustedFrom429 } from "../services/chatQuotaExhaustion";
 import { markQuotaHealthy } from "../../domain/quotaCache";
 import {
+  lookupSessionAffinityConnectionId,
+  resolveSessionAffinityTtlMs,
+  type AffinityPinSettings,
+} from "../services/sessionAffinityPin.ts";
+import {
   canReusePreselectedChatCredentials,
   getChatCredentialExclusions,
   modelAvailabilitySelectionOptions,
@@ -1214,6 +1219,12 @@ async function handleAdmittedChat(
         modelString,
         isAutomatedProbe
       );
+    const affinityTtlMs = resolveSessionAffinityTtlMs(
+      "",
+      {},
+      (settings || {}) as AffinityPinSettings
+    );
+    const affinityBindingPending = Boolean(sessionAffinityKey && affinityTtlMs > 0);
     const checkModelAvailable = async (
       modelString: string,
       target?: {
@@ -1287,6 +1298,7 @@ async function handleAdmittedChat(
           connectionRestrictionSources: restrictions.sources,
           requireToolCalling: requiresQoderHttpTransport(body),
           sessionKey: sessionAffinityKey,
+          affinityReadOnly: true,
           preferredConnectionIds: apiKeyInfo?.preferredConnections ?? null,
           ...(target?.allowRateLimitedConnection ? { allowRateLimitedConnections: true } : {}),
           ...(target?.connectionId ? { forcedConnectionId: target.connectionId } : {}),
@@ -1300,7 +1312,10 @@ async function handleAdmittedChat(
       // OAuth selection must happen atomically with occupancy reservation in the
       // actual dispatch. Availability preflight may finish well before a combo
       // target runs, so caching OAuth credentials here would reintroduce a race.
-      if ("authType" in creds && creds.authType !== "oauth") {
+      // The preflight also selects with affinityReadOnly, so with session affinity
+      // on it never created or refreshed the binding: dispatch must re-select so
+      // the account that actually serves the request is the one bound.
+      if ("authType" in creds && creds.authType !== "oauth" && !affinityBindingPending) {
         comboPreselectedCredentials.set(getComboCredentialCacheKey(modelString, target), creds);
       }
       return true;
@@ -1316,6 +1331,12 @@ async function handleAdmittedChat(
     const relayOptions = {
       sessionId,
       occupancySessionKey: sessionAffinityKey,
+      ...(affinityBindingPending
+        ? {
+            lookupSessionAffinityConnectionId: (provider: string) =>
+              lookupSessionAffinityConnectionId(provider, sessionAffinityKey, affinityTtlMs),
+          }
+        : {}),
       apiKeyId: apiKeyInfo?.id ?? null,
       ...(combo.strategy === "context-relay" ? { config: relayConfig } : {}),
       ...(bypassProviderQuotaPolicy ? { bypassProviderQuotaPolicy: true } : {}),
