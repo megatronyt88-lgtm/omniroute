@@ -268,6 +268,46 @@ function isFreeTierClientRefusal(bodyStr: string): boolean {
   return FREE_TIER_REFUSAL_SIGNALS.some((signal) => lower.includes(signal));
 }
 
+// Client-allowlist refusals (#22785, #22914): the upstream refuses the CLIENT
+// (or the plan's permitted harness), not the credential — every sibling
+// connection gets the same verdict, and swapping accounts cannot help.
+// Healthy account behind it, so neither FORBIDDEN (permanent ban) nor the
+// apikey-403 null fall-through (no record, no cooldown, re-selected forever)
+// fits. PROJECT_ROUTE_ERROR records the refusal without banning; the
+// chatCore leaf additionally parks the connection for a cooldown so routing
+// stops re-picking it (see projectRouteFailure.ts).
+//
+// Signals are deliberately refusal-shaped, not topics: English matchers pair
+// "official client(s)" with a restriction verb (only/supports/restricted/
+// allowed) so benign prose ("use the official client") never trips; the
+// Chinese relay wordings observed in #22785 are full refusal phrases;
+// "client_not_allowed" is the machine code; the plan-restriction patterns
+// cover #22914 ("can only be used in the Command Code harness", "Go plan can
+// only be used") and generic "only be used in the .* harness" wordings.
+const CLIENT_NOT_ALLOWED_SIGNALS = [
+  "client_not_allowed",
+  "官方编程客户端",
+  "官方客户端",
+  "仅支持最新版官方",
+  "仅支持最新交互式官方",
+];
+const CLIENT_NOT_ALLOWED_PATTERNS = [
+  /\bofficial clients?\b[^\n]{0,80}\b(?:only|support|restricted|allowed|use)\b/i,
+  /\b(?:only|support|restricted|allowed)\b[^\n]{0,80}\bofficial clients?\b/i,
+  /\bcan only be used in the\b[^\n]{0,80}\bharness\b/i,
+  /\bonly be used in\b[^\n]{0,80}\bharness\b/i,
+  /\bgo plan can only be used\b/i,
+];
+
+export function isClientNotAllowedRefusal(errorText: string): boolean {
+  const text = String(errorText || "");
+  const lower = text.toLowerCase();
+  return (
+    CLIENT_NOT_ALLOWED_SIGNALS.some((signal) => lower.includes(signal)) ||
+    CLIENT_NOT_ALLOWED_PATTERNS.some((pattern) => pattern.test(text))
+  );
+}
+
 function isGeoBlockEligibleProvider(provider?: string | null): boolean {
   const p = (provider || "").toLowerCase();
   if (
@@ -684,6 +724,16 @@ export function classifyProviderError(
     // project-config 403 is handled above. Must precede the apikey short-circuit
     // below, which would otherwise drop this refusal as unclassified.
     if (isOpencodeFreeTierProvider(provider) && isFreeTierClientRefusal(bodyStr)) {
+      return PROVIDER_ERROR_TYPES.PROJECT_ROUTE_ERROR;
+    }
+
+    // Client-allowlist / plan-harness refusal (#22785 relays, #22914
+    // command-code Go plan): refusal aimed at client identity or plan scope,
+    // healthy credential behind it. Must precede the apikey short-circuit
+    // below, same as the free-tier branch above. Provider-agnostic: relays
+    // surface under many provider ids, and the wording is refusal-shaped
+    // (see isClientNotAllowedRefusal).
+    if (isClientNotAllowedRefusal(bodyStr)) {
       return PROVIDER_ERROR_TYPES.PROJECT_ROUTE_ERROR;
     }
 
