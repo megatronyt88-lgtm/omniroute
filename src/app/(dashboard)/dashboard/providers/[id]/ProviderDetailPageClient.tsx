@@ -60,12 +60,14 @@ import { useAuthFileHandlers } from "./hooks/useAuthFileHandlers";
 import { useModelImportHandlers } from "./hooks/useModelImportHandlers";
 import { useApiKeySave } from "./hooks/useApiKeySave";
 import { useModelVisibilityHandlers } from "./hooks/useModelVisibilityHandlers";
+import { useModelTestAccount } from "./hooks/useModelTestAccount";
 import { useModelCompatState } from "./hooks/useModelCompatState";
 import { useModelComboUsage } from "./hooks/useModelComboUsage";
 import { useConnectionGate } from "./hooks/useConnectionGate";
 import { useProviderNodeActions } from "./hooks/useProviderNodeActions";
 import ProviderExtraPanels from "./components/ProviderExtraPanels";
 import ProviderModelsSection from "./components/ProviderModelsSection";
+import ModelTestAccountSelect from "./components/ModelTestAccountSelect";
 import CustomModelsSection from "./components/CustomModelsSection";
 import ConnectionsListPanel from "./components/ConnectionsListPanel";
 import CoolingConnectionsPanel from "./components/CoolingConnectionsPanel";
@@ -587,6 +589,8 @@ export default function ProviderDetailPageClient() {
   );
 
   // ── Phase 1l: model visibility handlers ─────────────────────────────────
+  const modelTestAccount = useModelTestAccount(providerId, connections, t);
+
   const {
     compatSavingModelId,
     togglingModelId,
@@ -620,7 +624,8 @@ export default function ProviderDetailPageClient() {
     notify,
     requestConfirm,
     t,
-    selectedConnection,
+    selectedConnection: modelTestAccount.connection,
+    modelTestAccountError: modelTestAccount.error,
     providerNode,
   });
 
@@ -895,6 +900,14 @@ export default function ProviderDetailPageClient() {
       {!hidesModelCatalog && !isUpstreamProxyProvider && (
         <Card>
           <h2 className="text-lg mb-4">{t("availableModels")}</h2>
+          <ModelTestAccountSelect
+            accounts={modelTestAccount.accounts}
+            connectionId={modelTestAccount.connectionId}
+            error={modelTestAccount.error}
+            emailsVisible={emailsVisible}
+            onChange={modelTestAccount.select}
+            t={t}
+          />
           <ProviderModelsSection
             providerId={providerId}
             providerAlias={providerAlias}
@@ -920,7 +933,8 @@ export default function ProviderDetailPageClient() {
             onDeleteAlias={handleDeleteAlias}
             fetchProviderModelMeta={fetchProviderModelMeta}
             connections={connections}
-            selectedConnection={selectedConnection}
+            selectedConnection={modelTestAccount.connection}
+            modelTestAccountError={modelTestAccount.error}
             canImportModels={canImportModels}
             importingModels={importingModels}
             handleImportModels={handleImportModels}
